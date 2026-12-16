@@ -622,7 +622,11 @@ export function App() {
                       ))}
                     </ul>
                   ) : (
-                    <p className="muted">现在没有排队中的新歌，点歌马上就能排上</p>
+                    <p className="muted">
+                      {snapshot && snapshot.play_queue.length > 0
+                        ? '下一首已经生成，等当前曲目播完就接上'
+                        : '现在没有排队中的新歌，点歌马上就能排上'}
+                    </p>
                   )}
                 </div>
               </div>
