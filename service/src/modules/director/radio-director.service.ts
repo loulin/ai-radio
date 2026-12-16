@@ -199,6 +199,19 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    // Avoid hammering ACE when a recent autofill generation failed (for example
+    // because the provider queue was temporarily full). Listener requests are
+    // unaffected; they still go through their normal priority path.
+    const recentAutofillFailure = await em.findOne(SongRequestEntity, {
+      room: room.id,
+      sourceType: 'autofill',
+      status: 'failed',
+      updatedAt: { $gte: new Date(Date.now() - 60_000) },
+    });
+    if (recentAutofillFailure) {
+      return;
+    }
+
     const spec = await this.pickNextAutofillSpec(em, room, station);
     try {
       await this.submitSongRequest({
