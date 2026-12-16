@@ -129,7 +129,7 @@ export class TrackCatalogService {
 
     const [entities, total] = await this.em.findAndCount(TrackEntity, where, {
       orderBy: { createdAt: 'DESC' },
-      limit: Math.min(params.limit ?? 30, 100),
+      limit: Math.min(params.limit ?? 100, 100),
       offset: params.offset ?? 0,
     });
     return { items: entities.map(mapTrackToDto), total };

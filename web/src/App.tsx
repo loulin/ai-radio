@@ -341,8 +341,12 @@ export function App() {
 
               {currentTrack ? (
                 <>
-                  <h2 className="track-title">{currentTrack.title}</h2>
-                  <p className="track-caption">{currentTrack.caption}</p>
+                  <h2 className="track-title">{currentTrack.caption || currentTrack.title}</h2>
+                  <p className="track-caption">
+                    {snapshot?.current_item_type === 'autofill'
+                      ? `电台精选 · ${formatDuration(currentTrack.duration_sec)} · ${currentTrack.vocal_style ?? '纯音乐'}`
+                      : currentTrack.caption}
+                  </p>
                   <div className="tag-row">
                     {currentItemLabel && <span className="tag">{currentItemLabel}</span>}
                     {currentTrack.vocal_style && <span className="tag">{currentTrack.vocal_style}</span>}
@@ -571,7 +575,7 @@ export function App() {
                         <li key={item.id} className="list-row">
                           <div>
                             <strong>
-                              {idx + 1}. {item.track.title}
+                              {idx + 1}. {item.track.caption || item.track.title}
                             </strong>
                             <span className="meta">
                               {formatDuration(item.track.duration_sec)} ·{' '}
@@ -650,7 +654,7 @@ export function App() {
                     {historyTracks.map((track) => (
                       <li key={track.id} className="list-row">
                         <div className="row-main">
-                          <strong>{track.title}</strong>
+                          <strong>{track.caption || track.title}</strong>
                           <span className="meta">
                             {formatDuration(track.duration_sec)} · 播过 {track.play_count} 次 ·{' '}
                             {track.audio_status === 'available' ? '随时可播' : '已归档'}

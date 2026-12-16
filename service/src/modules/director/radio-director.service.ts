@@ -213,6 +213,10 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
     }
 
     const spec = await this.pickNextAutofillSpec(em, room, station);
+    const configuredDuration = Number(process.env.AUTOFILL_TARGET_DURATION_SEC ?? 120);
+    const autofillDuration = Number.isFinite(configuredDuration)
+      ? Math.min(300, Math.max(15, Math.round(configuredDuration)))
+      : 120;
     try {
       await this.submitSongRequest({
         roomSlug: room.slug,
@@ -221,7 +225,7 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
         prompt: spec.prompt,
         vocalStyle: spec.vocalStyle,
         language: spec.language,
-        targetDurationSec: station.defaultDurationSec,
+        targetDurationSec: autofillDuration,
         waitPolicy: 'wait',
       });
       this.logger.log(`Auto-DJ queued fresh track for room '${room.slug}': ${spec.prompt}`);
@@ -1239,7 +1243,7 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
         audioStatus: 'available',
         ...(currentTrackId ? { id: { $ne: currentTrackId } } : {}),
       },
-      { orderBy: { lastPlayedAt: 'ASC NULLS FIRST', createdAt: 'ASC' } },
+      { orderBy: { createdAt: 'DESC' } },
     );
     if (fallback?.storageKey) {
       await this.mediaClient.sendRoomCommand(roomSlug, {
@@ -1325,11 +1329,17 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
             instructions: `【电台事件】上一首歌已播完，点歌「${waitingReq.prompt}」还在制作中（预计 ${waitingReq.etaSeconds ?? 30} 秒）。请用轻松自然的电台 DJ 风格聊几句撑场。`,
           };
         } else {
-          // 24h radio fallback: pick least-recently-played available track from station history
+          // 24h radio fallback: prefer the newest generated track so listeners
+          // joining without a live generation still hear the latest music.
+          const currentTrackId = room.currentTrack?.id;
           const fallback = await tx.findOne(
             TrackEntity,
-            { station: room.station.id, audioStatus: 'available' },
-            { orderBy: { lastPlayedAt: 'ASC NULLS FIRST', createdAt: 'ASC' } },
+            {
+              station: room.station.id,
+              audioStatus: 'available',
+              ...(currentTrackId ? { id: { $ne: currentTrackId } } : {}),
+            },
+            { orderBy: { createdAt: 'DESC' } },
           );
           if (fallback && fallback.storageKey) {
             const autoItemId = randomUUID();
