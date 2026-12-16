@@ -5,6 +5,8 @@ export interface LiveMicController {
   isOnMic: boolean;
   remainingSeconds: number;
   error: string | null;
+  micGain: number;
+  setMicGain: (gain: number) => void;
   acquireAndStart: () => Promise<void>;
   releaseAndStop: () => Promise<void>;
 }
@@ -43,10 +45,13 @@ export function useLiveMic(roomSlug: string): LiveMicController {
   const [isOnMic, setIsOnMic] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [micGain, setMicGainState] = useState(1);
 
   const wsRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const ctxRef = useRef<AudioContext | null>(null);
+  const micGainNodeRef = useRef<GainNode | null>(null);
+  const micGainRef = useRef(1);
   const timerRef = useRef<number | null>(null);
 
   const cleanupMedia = useCallback(() => {
@@ -58,6 +63,7 @@ export function useLiveMic(roomSlug: string): LiveMicController {
     wsRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    micGainNodeRef.current = null;
     void ctxRef.current?.close();
     ctxRef.current = null;
     setIsOnMic(false);
@@ -116,7 +122,11 @@ export function useLiveMic(roomSlug: string): LiveMicController {
           ws.send(evt.data);
         }
       };
-      ctx.createMediaStreamSource(stream).connect(workletNode);
+      const micGainNode = ctx.createGain();
+      micGainNode.gain.value = micGainRef.current;
+      micGainNodeRef.current = micGainNode;
+      ctx.createMediaStreamSource(stream).connect(micGainNode);
+      micGainNode.connect(workletNode);
 
       const expiresMs = new Date(lease.expires_at).getTime();
       setIsOnMic(true);
@@ -148,5 +158,22 @@ export function useLiveMic(roomSlug: string): LiveMicController {
 
   useEffect(() => cleanupMedia, [cleanupMedia]);
 
-  return { isOnMic, remainingSeconds, error, acquireAndStart, releaseAndStop };
+  const setMicGain = useCallback((gain: number) => {
+    const clamped = Math.max(0, Math.min(2, gain));
+    micGainRef.current = clamped;
+    setMicGainState(clamped);
+    if (micGainNodeRef.current) {
+      micGainNodeRef.current.gain.value = clamped;
+    }
+  }, []);
+
+  return {
+    isOnMic,
+    remainingSeconds,
+    error,
+    micGain,
+    setMicGain,
+    acquireAndStart,
+    releaseAndStop,
+  };
 }

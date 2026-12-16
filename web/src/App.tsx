@@ -403,6 +403,21 @@ export function App() {
               </div>
 
               <div className="dj-right">
+                {mic.isOnMic && (
+                  <label className="mic-gain-box" title="麦克风输入音量">
+                    <span>麦克风</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2}
+                      step={0.05}
+                      value={mic.micGain}
+                      onChange={(e) => mic.setMicGain(Number(e.target.value))}
+                      aria-label="麦克风输入音量"
+                    />
+                    <span className="mic-gain-value">{Math.round(mic.micGain * 100)}%</span>
+                  </label>
+                )}
                 {mic.isOnMic ? (
                   <button
                     type="button"

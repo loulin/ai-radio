@@ -287,6 +287,38 @@ body {
   cursor: pointer;
 }
 
+.dj-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.mic-gain-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-strong);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.mic-gain-box input[type='range'] {
+  width: 64px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.mic-gain-value {
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .toast-banner {
   margin-top: 14px;
   padding: 11px 16px;
