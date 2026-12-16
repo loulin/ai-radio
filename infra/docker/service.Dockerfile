@@ -25,7 +25,7 @@ RUN chown node:node /workspace
 USER node
 
 # Workspace metadata first so dependency install stays cacheable.
-COPY --chown=node:node pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --chown=node:node service/package.json service/package.json
 
 # Frozen-lockfile, workspace-filtered install: only the control-plane graph.

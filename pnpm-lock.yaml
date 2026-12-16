@@ -6,6 +6,8 @@ settings:
 
 importers:
 
+  .: {}
+
   service:
     dependencies:
       '@mikro-orm/core':

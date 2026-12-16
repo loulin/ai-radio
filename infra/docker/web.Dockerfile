@@ -27,7 +27,7 @@ RUN npm install --global pnpm@10.33.0 \
   && chown node:node /workspace
 USER node
 
-COPY --chown=node:node pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --chown=node:node web/package.json web/package.json
 
 RUN pnpm install --filter @ai-radio/web... --frozen-lockfile --ignore-scripts
