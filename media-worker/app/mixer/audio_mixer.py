@@ -349,6 +349,9 @@ class RoomAudioMixer:
             now = loop.time()
             if now < next_tick:
                 await asyncio.sleep(next_tick - now)
+            elif now - next_tick > 0.2:
+                # Avoid bursting stale frames back-to-back after an event-loop stall
+                next_tick = now
             next_tick += FRAME_MS / 1000.0
 
             pcm16, completed_chunks, completed_runs, nearly_ended, track_ended = self.render_next_frame()
