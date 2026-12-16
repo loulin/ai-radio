@@ -15,7 +15,8 @@ Most AI music tools make you type a prompt and stare at a loading spinner. **Mid
 - **Non-Blocking Song Queue** — Song requests enter a fair async queue with live ETA estimates. The radio never goes silent while new tracks render.
 - **Wait Your Way** — While your custom song is in the oven, choose to **wait with DJ banter** or **spin a matching track from the library** first.
 - **Broadcast-Grade Mixing** — Single-mix-per-room 48 kHz audio stream with smooth track crossfades and automatic `-14 dB` music ducking whenever Nefer or a caller speaks.
-- **Self-Managing Song Library** — Frequently played and pinned favorites stay ready for instant replay; older unpinned audio is archived automatically while keeping the recipe so you can remake any song with one click.
+- **Always-On Auto DJ** — Every 15 seconds the service keeps one low-priority track buffered for the current time slot (morning folk, afternoon City Pop, sunset synth-pop, late-night Lo-Fi). Set `AUTOFILL_ENABLED=false` to turn it off.
+- **Self-Managing 100-Track Library** — Frequently played and pinned favorites stay ready for instant replay; the rolling cache keeps at most 100 available tracks, archiving the least-played older audio first while keeping the recipe so you can remake it with one click.
 
 ---
 

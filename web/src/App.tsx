@@ -48,6 +48,13 @@ const ITEM_TYPE_LABEL: Record<string, string> = {
   autofill: '电台精选',
 };
 
+const SOURCE_TYPE_LABEL: Record<string, string> = {
+  voice: '语音点歌',
+  text: '文字点歌',
+  regenerate: '重新制作',
+  autofill: '电台精选',
+};
+
 const WAIT_POLICY_LABEL: Record<WaitPolicy, string> = {
   wait: '等新歌',
   old_first: '先听老歌',
@@ -214,6 +221,9 @@ export function App() {
   };
 
   const currentTrack = snapshot?.current_track ?? null;
+  const currentItemLabel = snapshot?.current_item_type
+    ? ITEM_TYPE_LABEL[snapshot.current_item_type] ?? snapshot.current_item_type
+    : null;
   const micHolder = snapshot?.mic.holder_session_id ?? null;
   const micOccupiedByOther = micHolder !== null && micHolder !== sessionId;
   const isPlaying = audio.isListening && snapshot?.playback_state === 'playing';
@@ -266,7 +276,7 @@ export function App() {
               onClick={() => (audio.isListening ? audio.stopListening() : void audio.startListening())}
             >
               <Headphones size={16} />
-              {audio.isListening ? '正在收听' : '开始收听'}
+              {audio.isListening ? '正在收听' : audio.needsUnlock ? '点击出声' : '开始收听'}
             </button>
 
             <div className="volume-box">
@@ -334,6 +344,7 @@ export function App() {
                   <h2 className="track-title">{currentTrack.title}</h2>
                   <p className="track-caption">{currentTrack.caption}</p>
                   <div className="tag-row">
+                    {currentItemLabel && <span className="tag">{currentItemLabel}</span>}
                     {currentTrack.vocal_style && <span className="tag">{currentTrack.vocal_style}</span>}
                     {currentTrack.bpm && <span className="tag">{currentTrack.bpm} BPM</span>}
                     {currentTrack.tags.map((t) => (
@@ -588,6 +599,9 @@ export function App() {
                               {req.status === 'generating' ? '制作中' : '排队中'} · 约需{' '}
                               {formatDuration(req.eta_seconds)} ·{' '}
                               {WAIT_POLICY_LABEL[req.wait_policy] ?? req.wait_policy}
+                              {req.source_type === 'autofill'
+                                ? ` · ${SOURCE_TYPE_LABEL.autofill}`
+                                : ''}
                             </span>
                           </div>
                           {req.requester_session_id === sessionId && req.status === 'queued' && (

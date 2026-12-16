@@ -10,6 +10,7 @@ export type SongRequestStatus =
   | 'cancelled'
   | 'failed';
 export type DjState = 'idle' | 'listening' | 'thinking' | 'speaking';
+export type PlayQueueItemType = 'requested' | 'cached_fallback' | 'replay' | 'autofill';
 
 export interface StationDto {
   id: string;
@@ -65,7 +66,7 @@ export interface PlayQueueItemDto {
   id: string;
   track: TrackDto;
   song_request_id: string | null;
-  item_type: 'requested' | 'cached_fallback' | 'replay' | 'autofill';
+  item_type: PlayQueueItemType;
   status: 'queued' | 'playing' | 'played' | 'skipped';
   position: number;
   enqueued_by_session_id: string | null;
@@ -80,6 +81,7 @@ export interface RoomSnapshotDto {
   station: StationDto;
   playback_state: PlaybackState;
   current_track: TrackDto | null;
+  current_item_type: PlayQueueItemType | null;
   playback_started_at: string | null;
   elapsed_seconds: number;
   next_track: TrackDto | null;

@@ -23,12 +23,14 @@ async function seed(): Promise<void> {
       defaultBpm: 92,
       defaultKey: 'C minor',
       defaultDurationSec: 60,
-      maxTracks: 200,
+      maxTracks: 100,
       maxStorageBytes: '1073741824',
       createdAt: new Date(),
       updatedAt: new Date(),
     });
     em.persist(station);
+  } else if (station.maxTracks > 100) {
+    station.maxTracks = 100;
   }
 
   let room = await em.findOne(RoomEntity, { slug: 'main' });

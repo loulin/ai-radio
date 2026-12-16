@@ -4,6 +4,8 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { EntityManager, LockMode } from '@mikro-orm/postgresql';
 import { randomUUID } from 'node:crypto';
@@ -56,10 +58,46 @@ export interface CreateSongRequestResult {
   radio_state_brief: RadioStateBriefDto;
 }
 
+interface AutofillPreset {
+  prompt: string;
+  vocalStyle?: string;
+  language: string;
+}
+
+const AUTOFILL_TIME_SLOTS: Record<'morning' | 'afternoon' | 'evening' | 'night', AutofillPreset[]> = {
+  morning: [
+    { prompt: '清晨微风原声吉他民谣，明亮通透的晨间咖啡馆氛围', vocalStyle: '清澈女声', language: 'zh' },
+    { prompt: '晨光里的轻快独立流行，温暖电钢琴与柔和鼓点', vocalStyle: '轻快男声', language: 'zh' },
+    { prompt: 'Morning sunlight acoustic indie folk, gentle breeze and soft piano', vocalStyle: 'soft female', language: 'en' },
+    { prompt: '清新晨间 Lo-Fi 纯音乐，柔和 Rhodes 电钢与微风鸟鸣', language: 'instrumental' },
+  ],
+  afternoon: [
+    { prompt: '午后阳光 City Pop，律动贝斯与清爽合成器，城市漫步感', vocalStyle: '慵懒女声', language: 'zh' },
+    { prompt: '温暖复古爵士流行，咖啡馆窗边的松弛午后节奏', vocalStyle: '温暖男声', language: 'zh' },
+    { prompt: 'Warm afternoon neo-soul groove, mellow electric guitar and Rhodes', vocalStyle: 'warm vocal', language: 'en' },
+    { prompt: '轻盈治愈系午后自习器乐，柔和木吉他与细腻钢琴', language: 'instrumental' },
+  ],
+  evening: [
+    { prompt: '日落黄昏城市民谣，橘色晚霞与归途微风，温柔叙事感', vocalStyle: '温柔女声', language: 'zh' },
+    { prompt: '80 年代复古合成器流行，霓虹初上的城市夜景氛围', vocalStyle: '磁性男声', language: 'zh' },
+    { prompt: 'Sunset dream pop with shimmering guitars and warm analog pads', vocalStyle: 'airy female', language: 'en' },
+    { prompt: '微醺傍晚 R&B 旋律，松弛节拍与丝滑电钢琴', vocalStyle: '柔和女声', language: 'zh' },
+  ],
+  night: [
+    { prompt: '雨夜城市民谣，窗外细雨与暖黄台灯，治愈系抒情旋律', vocalStyle: '轻柔女声', language: 'zh' },
+    { prompt: '深夜自习 Lo-Fi，温暖电钢琴、黑胶底噪与轻微雨声', language: 'instrumental' },
+    { prompt: 'Late night ambient synthwave, soft glowing neon and calm pulse', vocalStyle: 'dreamy vocal', language: 'en' },
+    { prompt: '深夜木吉他弹唱，安静陪伴感与温暖和声', vocalStyle: '低沉温柔男声', language: 'zh' },
+  ],
+};
+
 @Injectable()
-export class RadioDirectorService {
+export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RadioDirectorService.name);
   private readonly lastSkipAtByRoom = new Map<string, number>();
+  private autofillBootTimer: NodeJS.Timeout | null = null;
+  private autofillTimer: NodeJS.Timeout | null = null;
+  private autofillRunning = false;
 
   constructor(
     private readonly em: EntityManager,
@@ -74,6 +112,163 @@ export class RadioDirectorService {
       const snap = await this.buildRoomSnapshot(forked, room);
       return { roomId: room.id, version: room.version, payload: snap };
     });
+  }
+
+  onModuleInit(): void {
+    if (process.env.AUTOFILL_ENABLED === 'false') {
+      this.logger.log('Auto-DJ music generation is disabled via AUTOFILL_ENABLED=false');
+      return;
+    }
+    const configuredInterval = Number(process.env.AUTOFILL_INTERVAL_MS ?? 15000);
+    const intervalMs = Number.isFinite(configuredInterval)
+      ? Math.max(5000, configuredInterval)
+      : 15000;
+    this.autofillBootTimer = setTimeout(() => {
+      void this.runAutofillTick();
+    }, 2000);
+    this.autofillBootTimer.unref?.();
+    this.autofillTimer = setInterval(() => {
+      void this.runAutofillTick();
+    }, intervalMs);
+    this.autofillTimer.unref?.();
+    this.logger.log(`Auto-DJ scheduler enabled (interval=${intervalMs}ms)`);
+  }
+
+  onModuleDestroy(): void {
+    if (this.autofillBootTimer) {
+      clearTimeout(this.autofillBootTimer);
+      this.autofillBootTimer = null;
+    }
+    if (this.autofillTimer) {
+      clearInterval(this.autofillTimer);
+      this.autofillTimer = null;
+    }
+  }
+
+  async runAutofillTick(): Promise<void> {
+    if (this.autofillRunning) return;
+    this.autofillRunning = true;
+    try {
+      const forked = this.em.fork();
+      const publicRooms = await forked.find(RoomEntity, { mode: 'public' }, { populate: ['station'] });
+      for (const room of publicRooms) {
+        await this.ensureRoomBroadcastAlive(forked, room);
+      }
+    } catch (err) {
+      this.logger.warn(`Auto-DJ tick skipped: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.autofillRunning = false;
+    }
+  }
+
+  private async ensureRoomBroadcastAlive(em: EntityManager, room: RoomEntity): Promise<void> {
+    const station = room.station.getEntity();
+    const availableCount = await em.count(TrackEntity, {
+      station: station.id,
+      audioStatus: 'available',
+    });
+
+    // 1. If the room is idle (or holding with no listener waiting), immediately start
+    //    broadcasting from the station library so listeners always enter a live stream.
+    const hasWaitingListener = await em.count(SongRequestEntity, {
+      room: room.id,
+      status: { $in: ['queued', 'generating'] },
+      waitPolicy: 'wait',
+      sourceType: { $ne: 'autofill' },
+    });
+    if (
+      availableCount > 0 &&
+      (room.playbackState === 'idle' || (room.playbackState === 'dj_holding' && hasWaitingListener === 0))
+    ) {
+      this.logger.log(`Auto-starting broadcast for public room '${room.slug}' from cached library`);
+      await this.advanceRoomPlayback(room.slug, false);
+    }
+
+    // 2. Keep at least 1 upcoming fresh AI track buffered ahead of the live broadcast
+    //    whenever no generation task is currently running. Listener requests always
+    //    take higher priority (voice=100, text=90, regenerate=80 vs autofill=10).
+    const activeGenCount = await em.count(SongRequestEntity, {
+      room: room.id,
+      status: { $in: ['queued', 'generating'] },
+    });
+    const queuedPlayCount = await em.count(PlayQueueItemEntity, {
+      room: room.id,
+      status: 'queued',
+    });
+    if (activeGenCount > 0 || queuedPlayCount >= 1) {
+      return;
+    }
+
+    const spec = await this.pickNextAutofillSpec(em, room, station);
+    try {
+      await this.submitSongRequest({
+        roomSlug: room.slug,
+        sessionId: 'system:auto-dj',
+        sourceType: 'autofill',
+        prompt: spec.prompt,
+        vocalStyle: spec.vocalStyle,
+        language: spec.language,
+        targetDurationSec: station.defaultDurationSec,
+        waitPolicy: 'wait',
+      });
+      this.logger.log(`Auto-DJ queued fresh track for room '${room.slug}': ${spec.prompt}`);
+    } catch (err) {
+      this.logger.warn(
+        `Auto-DJ failed to queue track for room '${room.slug}': ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  private async pickNextAutofillSpec(
+    em: EntityManager,
+    room: RoomEntity,
+    station: StationEntity,
+  ): Promise<AutofillPreset> {
+    const hour = new Date().getHours();
+    const slot: keyof typeof AUTOFILL_TIME_SLOTS =
+      hour >= 6 && hour < 12
+        ? 'morning'
+        : hour >= 12 && hour < 18
+          ? 'afternoon'
+          : hour >= 18 && hour < 22
+            ? 'evening'
+            : 'night';
+
+    const recentReqs = await em.find(
+      SongRequestEntity,
+      { room: room.id },
+      { orderBy: { createdAt: 'DESC' }, limit: 12 },
+    );
+    const recentTracks = await em.find(
+      TrackEntity,
+      { station: station.id, audioStatus: 'available' },
+      { orderBy: { createdAt: 'DESC' }, limit: 12 },
+    );
+    const usedPrompts = new Set<string>([
+      ...recentReqs.map((r) => r.prompt.trim()),
+      ...recentTracks.map((t) => t.caption.trim()),
+    ]);
+    const wasUsed = (prompt: string): boolean => {
+      for (const used of usedPrompts) {
+        if (used === prompt || used.startsWith(`${prompt}（`)) return true;
+      }
+      return false;
+    };
+
+    const candidates = AUTOFILL_TIME_SLOTS[slot];
+    const fresh = candidates.find((c) => !wasUsed(c.prompt));
+    if (fresh) return fresh;
+
+    // All presets in this time slot were used recently; pick one with a gentle variation
+    // so its specHash is fresh and ACE Music creates a new composition.
+    const base = candidates[Math.floor(Math.random() * candidates.length)];
+    const moods = ['微光版', '木质温暖编曲', '空灵混响氛围', '慢板松弛律动', '午夜现场感'];
+    const tag = moods[Math.floor(Math.random() * moods.length)];
+    const suffix = `${tag} #${new Date().toISOString().slice(11, 16)}`;
+    return {
+      ...base,
+      prompt: `${base.prompt}（${suffix}）`,
+    };
   }
 
   async getRoomSnapshotBySlug(roomSlug: string): Promise<RoomSnapshotDto> {
@@ -144,17 +339,17 @@ export class RadioDirectorService {
       };
     }
 
-    // 2. Storage guard: reclaim before refusing new work, otherwise a run that
-    // already crossed the hard cap can never reach the post-completion eviction.
+    // 2. Storage guard: reclaim 1 slot before admitting new work when at the
+    // station/global cap (default 100 tracks), so the library rolls over smoothly.
     let usage = await this.catalog.getStorageUsage(station);
     if (usage.warningReached) {
-      await this.catalog.runEvictionPass(station.id);
+      await this.catalog.runEvictionPass(station.id, { reserveSlots: 1 });
       usage = await this.catalog.getStorageUsage(station);
     }
     if (usage.hardCapReached) {
       throw new ConflictException({
         code: 'STORAGE_HARD_CAP_REACHED',
-        message: 'Audio storage capacity reached hard limit; please play cached tracks.',
+        message: 'Audio storage capacity reached hard limit; please unpin or play cached tracks.',
       });
     }
 
@@ -731,6 +926,7 @@ export class RadioDirectorService {
             stationId: station.id,
             trackId: existing.id,
             trackTitle: existing.title,
+            sourceType: req.sourceType,
             alreadyCompleted: true,
           };
         }
@@ -806,6 +1002,7 @@ export class RadioDirectorService {
         stationId: station.id,
         trackId: track.id,
         trackTitle: track.title,
+        sourceType: req.sourceType,
         alreadyCompleted: false,
       };
     });
@@ -818,13 +1015,13 @@ export class RadioDirectorService {
     const startedNow = await this.enqueueTrackAndMaybeStart(
       completed.roomSlug,
       completed.trackId,
-      'requested',
+      completed.sourceType === 'autofill' ? 'autofill' : 'requested',
       null,
       params.requestId,
     );
 
-    // Notify DJ only when queued behind another track (avoid colliding with immediate track intro)
-    if (!startedNow) {
+    // Notify DJ only for listener requests queued behind another track
+    if (!startedNow && completed.sourceType !== 'autofill') {
       await this.mediaClient.sendRoomCommand(completed.roomSlug, {
         type: 'force_dj_announce',
         kind: 'track_ready',
@@ -1095,11 +1292,12 @@ export class RadioDirectorService {
           };
         }
       } else {
-        // Check if there is a waiting SongRequest with wait_policy='wait'
+        // Check if there is a waiting listener SongRequest with wait_policy='wait'
         const waitingReq = await tx.findOne(SongRequestEntity, {
           room: room.id,
           status: { $in: ['queued', 'generating'] },
           waitPolicy: 'wait',
+          sourceType: { $ne: 'autofill' },
         });
 
         if (waitingReq) {
@@ -1240,11 +1438,20 @@ export class RadioDirectorService {
       : await em.findOneOrFail(StationEntity, { id: room.station.id });
 
     let currentTrack: TrackDto | null = null;
+    let currentItemType: PlayQueueItemType | null = null;
     if (room.currentTrack) {
       const t = room.currentTrack.isInitialized()
         ? room.currentTrack.getEntity()
         : await em.findOne(TrackEntity, { id: room.currentTrack.id });
       if (t) currentTrack = mapTrackToDto(t);
+    }
+    if (room.currentPlayQueueItemId) {
+      const currentItem = await em.findOne(
+        PlayQueueItemEntity,
+        { id: room.currentPlayQueueItemId },
+        { fields: ['itemType'] },
+      );
+      currentItemType = currentItem?.itemType ?? null;
     }
 
     const queueEntities = await em.find(
@@ -1301,6 +1508,7 @@ export class RadioDirectorService {
       },
       playback_state: room.playbackState,
       current_track: currentTrack,
+      current_item_type: currentItemType,
       playback_started_at: room.playbackStartedAt ? room.playbackStartedAt.toISOString() : null,
       elapsed_seconds: elapsedSeconds,
       next_track: playQueue[0]?.track ?? null,

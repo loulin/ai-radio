@@ -85,6 +85,7 @@ export interface RoomSnapshotDto {
   station: StationDto;
   playback_state: PlaybackState;
   current_track: TrackDto | null;
+  current_item_type: PlayQueueItemType | null;
   playback_started_at: string | null;
   elapsed_seconds: number;
   next_track: TrackDto | null;
@@ -105,7 +106,7 @@ export interface RadioStateBriefDto {
 
 export const SOURCE_PRIORITY: Record<RequestSourceType, number> = {
   voice: 100,
-  text: 100,
+  text: 90,
   regenerate: 80,
   autofill: 10,
 };

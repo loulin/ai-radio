@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 export interface RadioAudioController {
   isListening: boolean;
+  needsUnlock: boolean;
   volume: number;
   muted: boolean;
   analyser: AnalyserNode | null;
@@ -13,6 +14,7 @@ export interface RadioAudioController {
 
 export function useRadioAudio(roomSlug: string): RadioAudioController {
   const [isListening, setIsListening] = useState(false);
+  const [needsUnlock, setNeedsUnlock] = useState(false);
   const [volume, setVolumeState] = useState(0.85);
   const [muted, setMuted] = useState(false);
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
@@ -41,6 +43,7 @@ export function useRadioAudio(roomSlug: string): RadioAudioController {
     gainRef.current = null;
     setAnalyser(null);
     setIsListening(false);
+    setNeedsUnlock(false);
   }, []);
 
   const openStream = useCallback(() => {
@@ -56,6 +59,7 @@ export function useRadioAudio(roomSlug: string): RadioAudioController {
       const ctx = ctxRef.current;
       const gain = gainRef.current;
       if (!ctx || !gain || !(evt.data instanceof ArrayBuffer)) return;
+      if (ctx.state !== 'running') return;
 
       const pcm16 = new Int16Array(evt.data);
       if (pcm16.length === 0) return;
@@ -92,8 +96,10 @@ export function useRadioAudio(roomSlug: string): RadioAudioController {
   }, [roomSlug]);
 
   const startListening = useCallback(async () => {
-    if (shouldListenRef.current) return;
-    shouldListenRef.current = true;
+    if (ctxRef.current?.state === 'closed') {
+      ctxRef.current = null;
+      gainRef.current = null;
+    }
 
     if (!ctxRef.current) {
       const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
@@ -109,13 +115,50 @@ export function useRadioAudio(roomSlug: string): RadioAudioController {
       setAnalyser(node);
     }
 
-    if (ctxRef.current.state !== 'running') {
-      await ctxRef.current.resume();
+    // Subscribe even while the AudioContext is suspended. Frames are dropped
+    // until it runs, but the shared stream connection is already live.
+    if (!shouldListenRef.current) {
+      shouldListenRef.current = true;
+      openStream();
     }
 
-    openStream();
-    setIsListening(true);
+    if (ctxRef.current.state !== 'running') {
+      setNeedsUnlock(true);
+      try {
+        await ctxRef.current.resume();
+      } catch {
+        // Browser autoplay policy blocked audio until user gesture
+      }
+    }
+
+    const current = ctxRef.current;
+    if (!current) return;
+    const running = current.state === 'running';
+    setIsListening(running);
+    setNeedsUnlock(!running);
   }, [muted, openStream, volume]);
+
+  // Attempt to auto-tune into the shared live broadcast on mount.
+  // If browser autoplay policy suspends AudioContext, seamlessly unlock on first click/tap.
+  useEffect(() => {
+    void startListening();
+    // Run once: subsequent volume/mute changes must not re-open a stream the
+    // listener explicitly stopped.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!needsUnlock) return;
+    const unlock = () => {
+      void startListening();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [needsUnlock, startListening]);
 
   const setVolume = useCallback(
     (v: number) => {
@@ -143,9 +186,22 @@ export function useRadioAudio(roomSlug: string): RadioAudioController {
       shouldListenRef.current = false;
       clearRetry();
       wsRef.current?.close();
-      void ctxRef.current?.close();
+      const ctx = ctxRef.current;
+      ctxRef.current = null;
+      gainRef.current = null;
+      void ctx?.close();
     };
   }, []);
 
-  return { isListening, volume, muted, analyser, startListening, stopListening, setVolume, toggleMute };
+  return {
+    isListening,
+    needsUnlock,
+    volume,
+    muted,
+    analyser,
+    startListening,
+    stopListening,
+    setVolume,
+    toggleMute,
+  };
 }

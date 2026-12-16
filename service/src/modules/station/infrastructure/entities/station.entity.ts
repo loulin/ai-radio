@@ -32,9 +32,9 @@ export class StationEntity {
   @Check({ expression: 'default_duration_sec between 15 and 300' })
   defaultDurationSec = 60;
 
-  @Property({ fieldName: 'max_tracks', type: 'integer', default: 200 })
+  @Property({ fieldName: 'max_tracks', type: 'integer', default: 100 })
   @Check({ expression: 'max_tracks > 0' })
-  maxTracks = 200;
+  maxTracks = 100;
 
   @Property({ fieldName: 'max_storage_bytes', type: 'bigint', default: '1073741824' })
   @Check({ expression: 'max_storage_bytes > 0' })

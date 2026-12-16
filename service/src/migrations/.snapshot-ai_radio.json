@@ -1388,7 +1388,7 @@
           "length": null,
           "precision": null,
           "scale": null,
-          "default": "200",
+          "default": "100",
           "comment": null,
           "collation": null,
           "enumItems": [],

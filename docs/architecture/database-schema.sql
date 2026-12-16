@@ -18,7 +18,7 @@ CREATE TABLE stations (
     default_bpm          INTEGER NOT NULL DEFAULT 92,
     default_key          VARCHAR(24) NOT NULL DEFAULT 'C minor',
     default_duration_sec INTEGER NOT NULL DEFAULT 60,
-    max_tracks           INTEGER NOT NULL DEFAULT 200,
+    max_tracks           INTEGER NOT NULL DEFAULT 100,
     max_storage_bytes    BIGINT NOT NULL DEFAULT 1073741824,
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),

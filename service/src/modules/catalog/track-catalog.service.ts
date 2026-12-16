@@ -157,16 +157,16 @@ export class TrackCatalogService {
 
     const stationMaxTracks = station.maxTracks;
     const stationMaxBytes = Number(station.maxStorageBytes);
-    const globalMaxTracks = Number(process.env.GLOBAL_MAX_TRACKS ?? 1000);
+    const globalMaxTracks = Number(process.env.GLOBAL_MAX_TRACKS ?? 100);
     const globalMaxBytes = Number(process.env.GLOBAL_MAX_STORAGE_BYTES ?? 5368709120);
 
-    const ratios = [
-      stationTracks.length / stationMaxTracks,
+    const byteRatios = [
       stationStorageBytes / stationMaxBytes,
-      globalTracks.length / globalMaxTracks,
       globalStorageBytes / globalMaxBytes,
     ];
-    const maxRatio = Math.max(...ratios);
+    const maxByteRatio = Math.max(...byteRatios);
+    const trackCapReached =
+      stationTracks.length >= stationMaxTracks || globalTracks.length >= globalMaxTracks;
 
     return {
       stationTrackCount: stationTracks.length,
@@ -177,8 +177,8 @@ export class TrackCatalogService {
       globalStorageBytes,
       globalMaxTracks,
       globalMaxBytes,
-      warningReached: maxRatio >= 0.85,
-      hardCapReached: maxRatio >= 0.95,
+      warningReached: trackCapReached || maxByteRatio >= 0.85,
+      hardCapReached: trackCapReached || maxByteRatio >= 0.95,
     };
   }
 
@@ -204,13 +204,20 @@ export class TrackCatalogService {
     return protectedIds;
   }
 
-  async runEvictionPass(stationId: string): Promise<number> {
+  async runEvictionPass(stationId: string, options?: { reserveSlots?: number }): Promise<number> {
     const em = this.em.fork();
     const station = await em.findOne(StationEntity, { id: stationId });
     if (!station) return 0;
 
+    const reserveSlots = Math.max(0, options?.reserveSlots ?? 0);
     const usage = await this.getStorageUsage(station, em);
-    if (!usage.warningReached) return 0;
+    const effectiveMaxTracks = Math.min(usage.stationMaxTracks, usage.globalMaxTracks);
+    const targetTracks = Math.max(0, effectiveMaxTracks - reserveSlots);
+    const targetBytes = Math.floor(usage.stationMaxBytes * 0.85);
+
+    if (usage.stationTrackCount <= targetTracks && usage.stationStorageBytes <= targetBytes) {
+      return 0;
+    }
 
     const protectedIds = await this.getProtectedTrackIds(em);
     const candidates = await em.find(
@@ -241,8 +248,6 @@ export class TrackCatalogService {
     let evictedCount = 0;
     let curTracks = usage.stationTrackCount;
     let curBytes = usage.stationStorageBytes;
-    const targetTracks = Math.floor(usage.stationMaxTracks * 0.8);
-    const targetBytes = Math.floor(usage.stationMaxBytes * 0.8);
 
     for (const track of evictable) {
       if (curTracks <= targetTracks && curBytes <= targetBytes) break;

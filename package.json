@@ -7,5 +7,11 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "build": "pnpm -r build"
+  },
+  "pnpm": {
+    "overrides": {
+      "glob": ">=14.0.9",
+      "minimatch": ">=11.0.13"
+    }
   }
 }
