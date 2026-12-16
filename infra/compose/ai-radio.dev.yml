@@ -1,0 +1,120 @@
+# AI Radio containerized development stack.
+#
+#   postgres      PostgreSQL 16 for the control plane
+#   service       NestJS control plane (:3300 in container, migrations + seed on boot)
+#   web           React/Vite dev server (:3320 in container)
+#
+# The Python media worker and ACE Music deliberately stay on the host: the service
+# reaches the media worker through host.docker.internal:3310 and the web proxy
+# forwards /stream and /ws/media to host.docker.internal:3310.
+#
+# The build context is this product repository root, which is its own pnpm
+# workspace (pnpm-workspace.yaml + pnpm-lock.yaml). Host ports are deliberately
+# off the defaults (3300/3310/3320/5432)
+# so the stack can coexist with host-run dev services and other Postgres
+# containers. Every port is overridable from the environment.
+#
+# Usage: ./scripts/container.sh up
+
+name: ai-radio-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${AI_RADIO_POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${AI_RADIO_POSTGRES_PASSWORD:-ai-radio-local-dev}
+      POSTGRES_DB: ${AI_RADIO_POSTGRES_DB:-ai_radio}
+    ports:
+      - "127.0.0.1:${AI_RADIO_POSTGRES_PORT:-55433}:5432"
+    volumes:
+      - ai-radio-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    networks:
+      - ai-radio
+
+  service:
+    image: ai-radio-service:${AI_RADIO_IMAGE_TAG:-dev}
+    build:
+      context: ../..
+      dockerfile: infra/docker/service.Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3300
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${AI_RADIO_POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${AI_RADIO_POSTGRES_PASSWORD:-ai-radio-local-dev}
+      POSTGRES_DB: ${AI_RADIO_POSTGRES_DB:-ai_radio}
+      # Media worker / ACE Music run on the host, not in this compose project.
+      MEDIA_WORKER_HOST: ${AI_RADIO_MEDIA_WORKER_HOST:-host.docker.internal}
+      MEDIA_WORKER_PORT: ${AI_RADIO_MEDIA_WORKER_PORT:-3310}
+      INTERNAL_TOKEN: ${AI_RADIO_INTERNAL_TOKEN:-ai-radio-local-internal-token}
+      AI_RADIO_RUN_MIGRATIONS: ${AI_RADIO_RUN_MIGRATIONS:-1}
+      AI_RADIO_RUN_SEED: ${AI_RADIO_RUN_SEED:-1}
+    extra_hosts:
+      # Linux needs an explicit gateway entry; Docker Desktop provides it natively.
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${AI_RADIO_SERVICE_PORT:-13300}:3300"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - "CMD"
+        - "node"
+        - "-e"
+        - "fetch('http://127.0.0.1:3300/health').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 60s
+    networks:
+      - ai-radio
+
+  web:
+    image: ai-radio-web:${AI_RADIO_IMAGE_TAG:-dev}
+    build:
+      context: ../..
+      dockerfile: infra/docker/web.Dockerfile
+    restart: unless-stopped
+    environment:
+      # The Vite config reads these at startup and proxies accordingly.
+      VITE_CONTROL_HOST: service
+      VITE_CONTROL_PORT: 3300
+      VITE_MEDIA_HOST: ${AI_RADIO_MEDIA_WORKER_HOST:-host.docker.internal}
+      VITE_MEDIA_PORT: ${AI_RADIO_MEDIA_WORKER_PORT:-3310}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:${AI_RADIO_WEB_PORT:-13320}:3320"
+    depends_on:
+      service:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - "CMD"
+        - "node"
+        - "-e"
+        - "fetch('http://127.0.0.1:3320/').then((r) => { if (!r.ok) process.exit(1); }).catch(() => process.exit(1));"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    networks:
+      - ai-radio
+
+volumes:
+  ai-radio-postgres-data:
+
+networks:
+  ai-radio:
+    name: ai-radio-dev

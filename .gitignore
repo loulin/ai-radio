@@ -1,0 +1,39 @@
+# Environment & secrets (never commit real keys)
+.env
+.env.*
+!.env.example
+
+# Node & TypeScript
+node_modules/
+dist/
+dist-ssr/
+build/
+coverage/
+*.tsbuildinfo
+
+# Python
+.venv/
+media-worker/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local runtime data, logs & temp files
+media-worker/data/
+logs/
+*.log
+tmp/
+
+# Ephemeral acceptance / verification reports and ad-hoc verification screenshots
+**/acceptance-report*.md
+**/verification-report*.md
+**/test-report*.md
+**/docs/assets/acceptance-*.png
+
+# OS & Editors
+.DS_Store
+*.swp
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

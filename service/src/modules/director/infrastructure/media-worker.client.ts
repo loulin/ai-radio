@@ -1,0 +1,72 @@
+import { Injectable, Logger } from '@nestjs/common';
+
+export type MediaCommand =
+  | {
+      type: 'play_track';
+      storage_key: string;
+      track_id: string;
+      title: string;
+      crossfade_ms: number;
+      restart?: boolean;
+    }
+  | { type: 'preload_track'; storage_key: string; track_id: string }
+  | { type: 'pause' }
+  | { type: 'resume' }
+  | { type: 'force_dj_announce'; kind: string; instructions: string };
+
+@Injectable()
+export class MediaWorkerClient {
+  private readonly logger = new Logger(MediaWorkerClient.name);
+
+  private getBaseUrl(): string {
+    const host = process.env.MEDIA_WORKER_HOST ?? '127.0.0.1';
+    const port = process.env.MEDIA_WORKER_PORT ?? '3310';
+    return `http://${host}:${port}`;
+  }
+
+  private getInternalToken(): string {
+    return process.env.INTERNAL_TOKEN ?? 'ai-radio-local-internal-token';
+  }
+
+  async sendRoomCommand(roomSlug: string, command: MediaCommand): Promise<boolean> {
+    const endpoint = `${this.getBaseUrl()}/media/v1/rooms/${encodeURIComponent(roomSlug)}/commands`;
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Internal-Token': this.getInternalToken(),
+        },
+        body: JSON.stringify(command),
+        signal: AbortSignal.timeout(3000),
+      });
+      if (!res.ok) {
+        this.logger.warn(`Media worker command ${command.type} returned ${res.status}`);
+        return false;
+      }
+      return true;
+    } catch (err) {
+      this.logger.warn(`Media worker unreachable for ${command.type}: ${String(err)}`);
+      return false;
+    }
+  }
+
+  async deleteAudioAsset(storageKey: string): Promise<boolean> {
+    const endpoint = `${this.getBaseUrl()}/media/v1/storage/delete`;
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Internal-Token': this.getInternalToken(),
+        },
+        body: JSON.stringify({ storage_key: storageKey }),
+        signal: AbortSignal.timeout(3000),
+      });
+      return res.ok;
+    } catch (err) {
+      this.logger.warn(`Failed to delete audio asset ${storageKey}: ${String(err)}`);
+      return false;
+    }
+  }
+}

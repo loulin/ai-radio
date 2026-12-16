@@ -1,0 +1,21 @@
+# Build context is this repository root (product-local pnpm workspace root). This
+# file only keeps the image build inputs minimal; it replaces the default
+# context ignore rules for this Dockerfile. Secrets never enter the build context.
+**/.DS_Store
+**/.idea
+**/.vscode
+**/.pnpm-store
+**/.turbo
+**/coverage
+**/dist
+**/node_modules
+**/*.log
+**/.env
+**/.env.*
+!**/.env.example
+**/.venv
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+media-worker
+docs

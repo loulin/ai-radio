@@ -1,0 +1,61 @@
+{
+  "name": "@ai-radio/service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI Radio Control Plane (NestJS + PostgreSQL + MikroORM)",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "nest build",
+    "dev": "nest start --watch",
+    "start": "nest start",
+    "start:prod": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "jest --config ./jest.config.cjs --runInBand",
+    "mikroorm:migration:create": "mikro-orm migration:create",
+    "mikroorm:migration:up": "mikro-orm migration:up",
+    "mikroorm:migration:down": "mikro-orm migration:down",
+    "mikroorm:migration:check": "mikro-orm migration:check",
+    "mikroorm:migration:pending": "mikro-orm migration:pending",
+    "seed": "ts-node -r tsconfig-paths/register src/scripts/seed.ts"
+  },
+  "dependencies": {
+    "@mikro-orm/core": "^7.2.14",
+    "@mikro-orm/decorators": "^7.2.14",
+    "@mikro-orm/migrations": "^7.2.14",
+    "@mikro-orm/postgresql": "^7.2.14",
+    "@nestjs/common": "^12.7.0",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.7.0",
+    "@nestjs/platform-express": "^12.7.0",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@mikro-orm/cli": "^7.2.14",
+    "@nestjs/cli": "^12.0.15",
+    "@nestjs/testing": "^12.7.0",
+    "@types/express": "^5.0.6",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^26.6.12",
+    "@types/ws": "^8.18.2",
+    "jest": "^30.5.2",
+    "ts-jest": "^29.4.15",
+    "ts-node": "^10.9.2",
+    "tsconfig-paths": "^4.2.0",
+    "typescript": "^6.0.3"
+  },
+  "mikro-orm": {
+    "useTsNode": true,
+    "configPaths": [
+      "./src/database/mikro-orm.config.ts",
+      "./dist/database/mikro-orm.config.js"
+    ]
+  },
+  "engines": {
+    "node": ">=22.17.0"
+  }
+}
