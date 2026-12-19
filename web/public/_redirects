@@ -1,0 +1,2 @@
+# Single-page app: /privacy and /terms are rendered by LaunchApp from window.location.pathname.
+/*    /index.html   200

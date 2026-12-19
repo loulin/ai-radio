@@ -1,5 +1,5 @@
 import { Ref } from '@mikro-orm/core';
-import { Check, Entity, ManyToOne, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy';
+import { Check, Entity, Index, ManyToOne, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy';
 import { StationEntity } from './station.entity';
 import { TrackEntity } from '../../../catalog/infrastructure/entities/track.entity';
 
@@ -7,6 +7,11 @@ export type RoomMode = 'public' | 'private';
 export type PlaybackState = 'idle' | 'playing' | 'dj_holding' | 'paused';
 
 @Entity({ tableName: 'rooms' })
+@Index({
+  name: 'idx_rooms_owner_private',
+  properties: ['ownerSessionId'],
+  where: "mode = 'private'",
+})
 export class RoomEntity {
   @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
   id!: string;
@@ -24,6 +29,15 @@ export class RoomEntity {
   @Property({ type: 'string', length: 16, default: 'public' })
   @Check({ expression: "mode in ('public', 'private')" })
   mode: RoomMode = 'public';
+
+  @Property({ fieldName: 'owner_session_id', type: 'string', length: 64, nullable: true })
+  ownerSessionId?: string | null;
+
+  @Property({ fieldName: 'settings_json', type: 'jsonb', defaultRaw: "'{}'::jsonb" })
+  settingsJson: Record<string, unknown> = {};
+
+  @Property({ fieldName: 'last_active_at', type: 'timestamptz', defaultRaw: 'now()', onCreate: () => new Date() })
+  lastActiveAt: Date = new Date();
 
   @Property({ fieldName: 'playback_state', type: 'string', length: 24, default: 'idle' })
   @Check({ expression: "playback_state in ('idle', 'playing', 'dj_holding', 'paused')" })

@@ -1,8 +1,11 @@
 import { getClientSessionId } from '../lib/session';
 import type {
+  CreatePrivateRoomResponse,
   CreateSongRequestResponse,
   MicAcquireResponse,
+  PersonaPreset,
   ProblemDetailsError,
+  RoomSettingsPatch,
   RoomSnapshotDto,
   TrackDto,
   WaitPolicy,
@@ -102,11 +105,18 @@ export const radioApi = {
 
   listTracks(
     roomSlug: string,
-    params?: { q?: string; audioStatus?: 'available' | 'evicted' },
+    params?: {
+      q?: string;
+      audioStatus?: 'available' | 'evicted';
+      limit?: number;
+      offset?: number;
+    },
   ): Promise<{ items: TrackDto[]; total: number }> {
     const qs = new URLSearchParams();
     if (params?.q) qs.set('q', params.q);
     if (params?.audioStatus) qs.set('audio_status', params.audioStatus);
+    if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+    if (params?.offset !== undefined) qs.set('offset', String(params.offset));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return requestJson<{ items: TrackDto[]; total: number }>(
       `/api/v1/rooms/${encodeURIComponent(roomSlug)}/tracks${suffix}`,
@@ -173,5 +183,32 @@ export const radioApi = {
       `/api/v1/rooms/${encodeURIComponent(roomSlug)}/mic/release`,
       { method: 'POST' },
     );
+  },
+
+  createOrGetPrivateRoom(payload?: {
+    name?: string;
+    persona_preset?: PersonaPreset;
+    dj_voice?: string;
+  }): Promise<CreatePrivateRoomResponse> {
+    return requestJson<CreatePrivateRoomResponse>('/api/v1/private-rooms', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    });
+  },
+
+  updateRoomSettings(roomSlug: string, patch: RoomSettingsPatch): Promise<RoomSnapshotDto> {
+    return requestJson<RoomSnapshotDto>(
+      `/api/v1/rooms/${encodeURIComponent(roomSlug)}/settings`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(patch),
+      },
+    );
+  },
+
+  deletePrivateRoom(roomSlug: string): Promise<{ ok: boolean }> {
+    return requestJson<{ ok: boolean }>(`/api/v1/rooms/${encodeURIComponent(roomSlug)}`, {
+      method: 'DELETE',
+    });
   },
 };

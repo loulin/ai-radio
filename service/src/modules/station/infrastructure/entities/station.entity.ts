@@ -1,4 +1,8 @@
 import { Check, Entity, PrimaryKey, Property, Unique } from '@mikro-orm/decorators/legacy';
+import {
+  DEFAULT_MAX_STORAGE_BYTES_STRING,
+  DEFAULT_MAX_TRACKS,
+} from '../../../../common/catalog-limits';
 
 @Entity({ tableName: 'stations' })
 export class StationEntity {
@@ -28,17 +32,21 @@ export class StationEntity {
   @Property({ fieldName: 'default_key', type: 'string', length: 24, default: 'C minor' })
   defaultKey = 'C minor';
 
-  @Property({ fieldName: 'default_duration_sec', type: 'integer', default: 60 })
+  @Property({ fieldName: 'default_duration_sec', type: 'integer', default: 210 })
   @Check({ expression: 'default_duration_sec between 15 and 300' })
-  defaultDurationSec = 60;
+  defaultDurationSec = 210;
 
-  @Property({ fieldName: 'max_tracks', type: 'integer', default: 100 })
+  @Property({ fieldName: 'max_tracks', type: 'integer', default: DEFAULT_MAX_TRACKS })
   @Check({ expression: 'max_tracks > 0' })
-  maxTracks = 100;
+  maxTracks = DEFAULT_MAX_TRACKS;
 
-  @Property({ fieldName: 'max_storage_bytes', type: 'bigint', default: '1073741824' })
+  @Property({
+    fieldName: 'max_storage_bytes',
+    type: 'bigint',
+    default: DEFAULT_MAX_STORAGE_BYTES_STRING,
+  })
   @Check({ expression: 'max_storage_bytes > 0' })
-  maxStorageBytes = '1073741824';
+  maxStorageBytes = DEFAULT_MAX_STORAGE_BYTES_STRING;
 
   @Property({ fieldName: 'created_at', type: 'timestamptz', defaultRaw: 'now()', onCreate: () => new Date() })
   createdAt: Date = new Date();

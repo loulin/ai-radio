@@ -113,6 +113,18 @@ class CompleteRequestDto {
   @IsArray()
   @IsString({ each: true })
   tags?: string[];
+
+  @IsOptional()
+  @IsString()
+  lyrics?: string | null;
+
+  @IsOptional()
+  @IsIn(['llm', 'fallback', 'user'])
+  title_source?: 'llm' | 'fallback' | 'user';
+
+  @IsOptional()
+  @IsIn(['user', 'llm', 'none'])
+  lyrics_source?: 'user' | 'llm' | 'none';
 }
 
 class FailRequestDto {
@@ -152,14 +164,27 @@ export class LiveBridgeInternalController {
         if (!description) {
           throw new BadRequestException({ code: 'MISSING_DESCRIPTION', message: 'description is required' });
         }
+        const rawLyricsMode = typeof args.lyrics_mode === 'string' ? args.lyrics_mode.trim().toLowerCase() : '';
+        if (rawLyricsMode && !['default', 'generate', 'none'].includes(rawLyricsMode)) {
+          throw new BadRequestException({
+            code: 'INVALID_LYRICS_MODE',
+            message: 'lyrics_mode must be one of default, generate, none',
+          });
+        }
         return this.director.submitSongRequest({
           roomSlug,
           sessionId,
           sourceType: 'voice',
           prompt: description,
           lyrics: typeof args.lyrics === 'string' ? args.lyrics : undefined,
+          requestedTitle: typeof args.title === 'string' ? args.title : undefined,
+          lyricsMode: rawLyricsMode
+            ? (rawLyricsMode as 'default' | 'generate' | 'none')
+            : undefined,
+          targetBpm: typeof args.bpm === 'number' && Number.isFinite(args.bpm) ? Math.round(args.bpm) : undefined,
+          targetMusicalKey: typeof args.musical_key === 'string' ? args.musical_key : undefined,
           vocalStyle: typeof args.vocal === 'string' ? args.vocal : undefined,
-          language: typeof args.language === 'string' ? args.language : 'zh',
+          language: typeof args.language === 'string' ? args.language : 'en',
           targetDurationSec: typeof args.duration === 'number' ? Math.round(args.duration) : undefined,
           waitPolicy: 'wait',
         });
@@ -186,6 +211,52 @@ export class LiveBridgeInternalController {
         return this.director.pausePlayback(roomSlug);
       case 'resume':
         return this.director.resumePlayback(roomSlug);
+      case 'set_music_volume':
+        return this.director.adjustPrivateVolume({
+          roomSlug,
+          sessionId,
+          target: 'music',
+          level: typeof args.level === 'number' ? args.level : undefined,
+          delta: typeof args.delta === 'number' ? args.delta : undefined,
+          bypassOwnerCheck: true,
+        });
+      case 'set_dj_volume':
+        return this.director.adjustPrivateVolume({
+          roomSlug,
+          sessionId,
+          target: 'dj',
+          level: typeof args.level === 'number' ? args.level : undefined,
+          delta: typeof args.delta === 'number' ? args.delta : undefined,
+          bypassOwnerCheck: true,
+        });
+      case 'set_ambient_sound':
+        return this.director.updateRoomSettings({
+          roomSlug,
+          sessionId,
+          patch: {
+            ambient_sound: typeof args.preset === 'string' ? (args.preset as any) : undefined,
+            ambient_volume: typeof args.volume === 'number' ? args.volume : undefined,
+          },
+          bypassOwnerCheck: true,
+        });
+      case 'set_sleep_timer':
+        return this.director.updateRoomSettings({
+          roomSlug,
+          sessionId,
+          patch: {
+            sleep_timer_minutes: typeof args.minutes === 'number' ? args.minutes : 0,
+          },
+          bypassOwnerCheck: true,
+        });
+      case 'set_persona_preset':
+        return this.director.updateRoomSettings({
+          roomSlug,
+          sessionId,
+          patch: {
+            persona_preset: typeof args.preset === 'string' ? (args.preset as any) : undefined,
+          },
+          bypassOwnerCheck: true,
+        });
       default:
         throw new BadRequestException({ code: 'UNKNOWN_TOOL', message: `Unsupported tool: ${toolName}` });
     }
@@ -237,6 +308,9 @@ export class LiveBridgeInternalController {
       bpm: body.bpm ?? null,
       musicalKey: body.musical_key ?? null,
       tags: body.tags ?? [],
+      lyrics: body.lyrics ?? null,
+      titleSource: body.title_source ?? null,
+      lyricsSource: body.lyrics_source ?? null,
     });
     return { ok: true };
   }

@@ -34,6 +34,7 @@ RUN pnpm install --filter @ai-radio/web... --frozen-lockfile --ignore-scripts
 
 COPY --chown=node:node web/package.json web/index.html web/tsconfig.json web/vite.config.ts web/
 COPY --chown=node:node web/src web/src
+COPY --chown=node:node web/public web/public
 
 WORKDIR /workspace/web
 

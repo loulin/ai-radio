@@ -323,6 +323,7 @@ def validate_station(value: Any, path: str = "state.station") -> None:
 def validate_track(value: Any, path: str) -> None:
     track = _obj(value, path)
     _req_str(track, "id", path)
+    _req_int(track, "track_no", path, minimum=1)
     _req_str(track, "station_id", path)
     _req_str(track, "title", path)
     _req_str(track, "caption", path, empty_ok=True)

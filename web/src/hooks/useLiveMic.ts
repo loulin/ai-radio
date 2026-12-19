@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { radioApi } from '../api/radioApi';
+import { useI18n } from '../i18n';
 
 export interface LiveMicController {
   isOnMic: boolean;
   remainingSeconds: number;
   error: string | null;
   micGain: number;
+  analyser: AnalyserNode | null;
   setMicGain: (gain: number) => void;
   acquireAndStart: () => Promise<void>;
   releaseAndStop: () => Promise<void>;
@@ -42,10 +44,12 @@ registerProcessor('down16k', Down16kProcessor);
 `;
 
 export function useLiveMic(roomSlug: string): LiveMicController {
+  const { t } = useI18n();
   const [isOnMic, setIsOnMic] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [micGain, setMicGainState] = useState(1);
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -68,6 +72,7 @@ export function useLiveMic(roomSlug: string): LiveMicController {
     ctxRef.current = null;
     setIsOnMic(false);
     setRemainingSeconds(0);
+    setAnalyser(null);
   }, []);
 
   const releaseAndStop = useCallback(async () => {
@@ -125,8 +130,17 @@ export function useLiveMic(roomSlug: string): LiveMicController {
       const micGainNode = ctx.createGain();
       micGainNode.gain.value = micGainRef.current;
       micGainNodeRef.current = micGainNode;
-      ctx.createMediaStreamSource(stream).connect(micGainNode);
+      const source = ctx.createMediaStreamSource(stream);
+      source.connect(micGainNode);
       micGainNode.connect(workletNode);
+
+      // A local-only tap drives the voice field on screen; it never returns to
+      // the speakers, so the listener does not hear their own microphone loop.
+      const inputAnalyser = ctx.createAnalyser();
+      inputAnalyser.fftSize = 256;
+      inputAnalyser.smoothingTimeConstant = 0.82;
+      source.connect(inputAnalyser);
+      setAnalyser(inputAnalyser);
 
       const expiresMs = new Date(lease.expires_at).getTime();
       setIsOnMic(true);
@@ -149,12 +163,12 @@ export function useLiveMic(roomSlug: string): LiveMicController {
         void radioApi.releaseMic(roomSlug).catch(() => {});
       }
       if (err instanceof DOMException && err.name === 'NotAllowedError') {
-        setError('请先允许浏览器使用麦克风，再试一次连麦');
+        setError(t('请先允许浏览器使用麦克风，再试一次连麦'));
       } else {
-        setError(err instanceof Error && err.message ? err.message : '连麦没连上，请检查麦克风后重试');
+        setError(err instanceof Error && err.message ? err.message : t('连麦没连上，请检查麦克风后重试'));
       }
     }
-  }, [cleanupMedia, releaseAndStop, roomSlug]);
+  }, [cleanupMedia, releaseAndStop, roomSlug, t]);
 
   useEffect(() => cleanupMedia, [cleanupMedia]);
 
@@ -172,6 +186,7 @@ export function useLiveMic(roomSlug: string): LiveMicController {
     remainingSeconds,
     error,
     micGain,
+    analyser,
     setMicGain,
     acquireAndStart,
     releaseAndStop,

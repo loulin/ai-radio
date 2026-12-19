@@ -16,7 +16,8 @@
     "mikroorm:migration:down": "mikro-orm migration:down",
     "mikroorm:migration:check": "mikro-orm migration:check",
     "mikroorm:migration:pending": "mikro-orm migration:pending",
-    "seed": "ts-node -r tsconfig-paths/register src/scripts/seed.ts"
+    "seed": "ts-node -r tsconfig-paths/register src/scripts/seed.ts",
+    "launch:export": "ts-node -r tsconfig-paths/register src/scripts/export-launch-artifacts.ts"
   },
   "dependencies": {
     "@mikro-orm/core": "^7.2.14",

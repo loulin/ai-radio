@@ -12,6 +12,11 @@ export interface RadioAudioController {
   toggleMute: () => void;
 }
 
+export interface RadioAudioOptions {
+  /** Auto-tuning is opt-in for surfaces that open on a quiet welcome screen. */
+  autoStart?: boolean;
+}
+
 const SOURCE_SAMPLE_RATE = 48000;
 
 /**
@@ -138,7 +143,10 @@ class PcmStreamPlayerProcessor extends AudioWorkletProcessor {
 registerProcessor('pcm-stream-player', PcmStreamPlayerProcessor);
 `;
 
-export function useRadioAudio(roomSlug: string): RadioAudioController {
+export function useRadioAudio(
+  roomSlug: string,
+  { autoStart = true }: RadioAudioOptions = {},
+): RadioAudioController {
   const [isListening, setIsListening] = useState(false);
   const [needsUnlock, setNeedsUnlock] = useState(false);
   const [volume, setVolumeState] = useState(0.85);
@@ -369,14 +377,15 @@ export function useRadioAudio(roomSlug: string): RadioAudioController {
     setNeedsUnlock(!running);
   }, [openStream]);
 
-  // Attempt to auto-tune into the shared live broadcast on mount.
-  // If browser autoplay policy suspends AudioContext, seamlessly unlock on first click/tap.
+  // The welcome state keeps the frequency silent until the listener explicitly
+  // turns the dial. Existing callers can still opt into the previous auto-start.
+  // When autoStart is on, a room switch also tears down and re-tunes the stream.
   useEffect(() => {
-    void startListening();
+    if (autoStart) void startListening();
     return () => {
       teardownAudio();
     };
-  }, [startListening, teardownAudio]);
+  }, [autoStart, startListening, teardownAudio]);
 
   useEffect(() => {
     if (!needsUnlock) return;

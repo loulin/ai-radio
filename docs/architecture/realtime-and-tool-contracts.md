@@ -9,7 +9,7 @@
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
 | `GET` | `/api/v1/rooms/:roomSlug/state` | 获取房间完整快照：电台信息、当前在播曲目及进度、下一首、`PlayQueue`、`GenerationQueue`（含 ETA）、连麦锁状态、在线听众数 |
-| `POST` | `/api/v1/rooms/:roomSlug/requests` | 提交文字点歌（支持 `Idempotency-Key`）；若命中精确缓存直接返回复用曲目，否则返回 `request_id`、`queue_position`、`eta_seconds` 与 `similar_tracks` |
+| `POST` | `/api/v1/rooms/:roomSlug/requests` | 提交文字点歌（支持 `Idempotency-Key`）；可选字段：`title`（听众指定歌名，≤160 字）、`lyrics`、`lyrics_mode` (`default\|generate\|none`)、`vocal_style`、`language`、`target_duration_sec`、`bpm` (40–220)、`musical_key`。若命中精确缓存直接返回复用曲目，否则返回 `request_id`、`queue_position`、`eta_seconds` 与 `similar_tracks` |
 | `PATCH` | `/api/v1/rooms/:roomSlug/requests/:requestId/wait-policy` | 更新点歌等待策略：`{"wait_policy": "wait" \| "old_first", "fallback_track_id"?: "..."}` |
 | `DELETE` | `/api/v1/rooms/:roomSlug/requests/:requestId` | 取消本人会话仍处于 `queued` 状态的点歌 |
 | `GET` | `/api/v1/rooms/:roomSlug/tracks` | 分页查询本电台历史曲库（支持 `q` 关键词、`audio_status=available\|evicted`、`pinned` 筛选） |
@@ -64,6 +64,7 @@
 | 事件名 | 触发时机 | 关键载荷 |
 | :--- | :--- | :--- |
 | `room.snapshot` | 客户端建连或重连恢复 | 完整房间状态（与 `GET /state` 同构） |
+| `room.state` | 私人房声场/人设设置更新（REST 或语音工具） | 完整房间状态（与 `GET /state` 同构，含 `settings`） |
 | `playback.changed` | 切歌、暂停、恢复、进入 `dj_holding` | `playback_state`, `current_track`, `started_at`, `next_track` |
 | `queue.updated` | `PlayQueue` 或 `GenerationQueue` 变更 / ETA 重算 | `play_queue`, `generation_queue` |
 | `request.status_changed` | 单条 `SongRequest` 状态迁移 | `request_id`, `status`, `eta_seconds`, `result_track` |
@@ -76,14 +77,16 @@
 
 | 工具名 | 入参 | 返回值要点 | 服务端约束 |
 | :--- | :--- | :--- | :--- |
-| `request_song` | `description` (必填), `lyrics?`, `vocal?`, `duration?` (30–180), `language?` | `outcome` (`cache_hit`/`queued`), `request_id`, `queue_position`, `eta_seconds`, `similar_tracks`, `radio_state_brief` | 校验单会话 1 活跃请求上限与存储硬水位；绝不阻塞等待生成 |
+| `request_song` | `description` (必填：风格、乐器、曲风、情绪、主题等完整描述), `title?`, `lyrics?`, `lyrics_mode?` (`default`/`generate`/`none`), `vocal?`, `duration?` (30–180), `language?`, `bpm?` (40–220), `musical_key?` | `outcome` (`cache_hit`/`queued`), `request_id`, `queue_position`, `eta_seconds`, `similar_tracks`, `radio_state_brief` | 所有字段与文字点歌同权透传；`title`（`title_source=user`）与 `lyrics_mode=generate` 跳过精确缓存命中以避免返回旧歌名/旧歌词；`lyrics` 优先于生成歌词；绝不阻塞等待生成 |
 | `play_cached` | `track_id?`, `query?`（二选一） | `track`（曲名、时长）, `inserted_as` (`playing`/`next`) | 仅匹配 `audio_status = 'available'` 曲目；无匹配时明确返回 `not_found` |
 | `set_wait_policy` | `request_id`, `policy` (`"wait"` \| `"old_first"`) | `request_id`, `policy`, `fallback_track?` | 若为 `old_first`，自动挑选并插入最匹配缓存旧歌 |
 | `get_radio_state` | 无 | `playback_state`, `current_track`, `next_track`, `queue_length`, `next_eta_seconds` | 只读查询 |
 | `skip_track` | `reason?` | `skipped_track_id`, `now_playing_track` | 单房间最小间隔 `5s` 防抖 |
 | `pause` | 无 | `playback_state: "paused"` | 仅允许当前连麦者触发 |
 | `resume` | 无 | `playback_state` | 仅允许当前连麦者触发 |
-| `set_voice` | `voice`（预置音色名枚举，默认 `奈芙尔`） | `ok`, `voice` | `Live Gateway` 直接调用 MOSS `change_voice`，下一句生效 |
+| `set_voice` | `voice`（预置音色名枚举，默认 `暖暖`） | `ok`, `voice` | `Live Gateway` 直接调用 MOSS `change_voice`，下一句生效 |
+
+`request_song` 的 `lyrics_mode=generate` 表示听众明确要求曲目编辑写歌词（即使全局 `TEXT_MODEL_LYRICS_MODE=off` 也尝试生成）；`none` 明确不要歌词；省略时走全局策略。`description` 必须保留听众对乐器、曲风、情绪、主题等所有描述，不允许只传风格。
 
 ### 3.1 Live 上下文注入规则
 每次连麦建立以及任意工具返回时，控制面一并返回 `radio_state_brief`（当前曲名、剩余秒数、下一首、生成队列长度与首条 ETA），使 AI DJ 的口播回答与电台真实状态始终保持同步。

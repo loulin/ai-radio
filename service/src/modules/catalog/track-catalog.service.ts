@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EntityManager } from '@mikro-orm/postgresql';
 import { TrackEntity } from './infrastructure/entities/track.entity';
 import { StationEntity } from '../station/infrastructure/entities/station.entity';
@@ -7,6 +7,11 @@ import { PlayQueueItemEntity } from '../director/infrastructure/entities/play-qu
 import { SongRequestEntity } from '../queue/infrastructure/entities/song-request.entity';
 import { computeSpecHash, TrackDto } from '../../common/domain.types';
 import { MediaWorkerClient } from '../director/infrastructure/media-worker.client';
+import {
+  resolveGlobalMaxStorageBytes,
+  resolveGlobalMaxTracks,
+} from '../../common/catalog-limits';
+import { filterEvictableTracks } from '../../common/catalog-eviction';
 
 export interface StorageUsageSummary {
   stationTrackCount: number;
@@ -24,6 +29,7 @@ export interface StorageUsageSummary {
 export function mapTrackToDto(track: TrackEntity): TrackDto {
   return {
     id: track.id,
+    track_no: track.trackNo,
     station_id: track.station.id,
     title: track.title,
     caption: track.caption,
@@ -45,6 +51,8 @@ export function mapTrackToDto(track: TrackEntity): TrackDto {
 
 @Injectable()
 export class TrackCatalogService {
+  private readonly logger = new Logger(TrackCatalogService.name);
+
   constructor(
     private readonly em: EntityManager,
     private readonly mediaClient: MediaWorkerClient,
@@ -57,6 +65,8 @@ export class TrackCatalogService {
     vocalStyle?: string | null;
     language?: string | null;
     targetDurationSec: number;
+    bpm?: number | null;
+    musicalKey?: string | null;
   }): Promise<TrackEntity | null> {
     const specHash = computeSpecHash(params);
     return this.em.findOne(TrackEntity, {
@@ -157,8 +167,8 @@ export class TrackCatalogService {
 
     const stationMaxTracks = station.maxTracks;
     const stationMaxBytes = Number(station.maxStorageBytes);
-    const globalMaxTracks = Number(process.env.GLOBAL_MAX_TRACKS ?? 100);
-    const globalMaxBytes = Number(process.env.GLOBAL_MAX_STORAGE_BYTES ?? 5368709120);
+    const globalMaxTracks = resolveGlobalMaxTracks();
+    const globalMaxBytes = resolveGlobalMaxStorageBytes();
 
     const byteRatios = [
       stationStorageBytes / stationMaxBytes,
@@ -220,6 +230,18 @@ export class TrackCatalogService {
     }
 
     const protectedIds = await this.getProtectedTrackIds(em);
+    // Only tracks produced by song generation (linked from song_requests) are
+    // evictable. Curated/imported catalog tracks have no generation request and
+    // must never be evicted by autofill rotation.
+    const generatedRows = await em
+      .getConnection()
+      .execute<Array<{ result_track_id: string }>>(
+        `SELECT DISTINCT "result_track_id" AS result_track_id
+         FROM "song_requests"
+         WHERE "station_id" = ? AND "result_track_id" IS NOT NULL`,
+        [station.id],
+      );
+    const generatedTrackIds = new Set(generatedRows.map((row) => row.result_track_id));
     const candidates = await em.find(
       TrackEntity,
       {
@@ -227,23 +249,10 @@ export class TrackCatalogService {
         audioStatus: 'available',
         isPinned: false,
       },
-      { orderBy: { playCount: 'ASC', lastPlayedAt: 'ASC NULLS FIRST' } },
+      { orderBy: { trackNo: 'ASC' } },
     );
 
-    const nowMs = Date.now();
-    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
-    const evictable = candidates.filter((t) => !protectedIds.has(t.id));
-
-    // Phase 1: TTL > 7d first, then Phase 2: LRU/LFU
-    evictable.sort((a, b) => {
-      const aAge = nowMs - (a.lastPlayedAt ?? a.createdAt).getTime();
-      const bAge = nowMs - (b.lastPlayedAt ?? b.createdAt).getTime();
-      const aExpired = aAge > sevenDaysMs ? 0 : 1;
-      const bExpired = bAge > sevenDaysMs ? 0 : 1;
-      if (aExpired !== bExpired) return aExpired - bExpired;
-      if (a.playCount !== b.playCount) return a.playCount - b.playCount;
-      return (a.lastPlayedAt ?? a.createdAt).getTime() - (b.lastPlayedAt ?? b.createdAt).getTime();
-    });
+    const evictable = filterEvictableTracks(candidates, generatedTrackIds, protectedIds);
 
     let evictedCount = 0;
     let curTracks = usage.stationTrackCount;
@@ -254,7 +263,13 @@ export class TrackCatalogService {
       const key = track.storageKey;
       const bytes = Number(track.audioSizeBytes);
       if (key) {
-        await this.mediaClient.deleteAudioAsset(key);
+        const deleted = await this.mediaClient.deleteAudioAsset(key);
+        if (!deleted) {
+          this.logger.warn(
+            `Skipping eviction for track ${track.id} (track #${track.trackNo}): failed to delete ${key}`,
+          );
+          continue;
+        }
       }
       track.audioStatus = 'evicted';
       track.audioSizeBytes = '0';

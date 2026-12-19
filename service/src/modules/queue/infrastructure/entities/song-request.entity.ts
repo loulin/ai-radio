@@ -6,6 +6,7 @@ import { TrackEntity } from '../../../catalog/infrastructure/entities/track.enti
 
 export type RequestSourceType = 'voice' | 'text' | 'regenerate' | 'autofill';
 export type WaitPolicy = 'wait' | 'old_first';
+export type RequestLyricsMode = 'default' | 'generate' | 'none';
 export type SongRequestStatus =
   | 'queued'
   | 'generating'
@@ -54,15 +55,29 @@ export class SongRequestEntity {
   @Property({ type: 'text', nullable: true })
   lyrics?: string | null;
 
+  @Property({ fieldName: 'requested_title', type: 'string', length: 160, nullable: true })
+  requestedTitle?: string | null;
+
+  @Property({ fieldName: 'lyrics_mode', type: 'string', length: 16, default: 'default' })
+  @Check({ expression: "lyrics_mode in ('default', 'generate', 'none')" })
+  lyricsMode: RequestLyricsMode = 'default';
+
+  @Property({ fieldName: 'target_bpm', type: 'integer', nullable: true })
+  @Check({ expression: 'target_bpm is null or (target_bpm between 40 and 220)' })
+  targetBpm?: number | null;
+
+  @Property({ fieldName: 'target_musical_key', type: 'string', length: 64, nullable: true })
+  targetMusicalKey?: string | null;
+
   @Property({ fieldName: 'vocal_style', type: 'string', length: 120, nullable: true })
   vocalStyle?: string | null;
 
-  @Property({ type: 'string', length: 32, default: 'zh' })
-  language = 'zh';
+  @Property({ type: 'string', length: 32, default: 'en' })
+  language = 'en';
 
-  @Property({ fieldName: 'target_duration_sec', type: 'integer', default: 60 })
+  @Property({ fieldName: 'target_duration_sec', type: 'integer', default: 210 })
   @Check({ expression: 'target_duration_sec between 15 and 300' })
-  targetDurationSec = 60;
+  targetDurationSec = 210;
 
   @Property({ fieldName: 'wait_policy', type: 'string', length: 16, default: 'wait' })
   @Check({ expression: "wait_policy in ('wait', 'old_first')" })

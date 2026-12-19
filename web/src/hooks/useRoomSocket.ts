@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { radioApi } from '../api/radioApi';
+import { useI18n, type MessageKey } from '../i18n';
 import type { DjState, PlayQueueItemDto, RoomSnapshotDto, SongRequestDto, TrackDto } from '../types/radio';
 
 interface WsEnvelope {
@@ -20,13 +21,14 @@ export interface RoomSocketState {
 }
 
 export function useRoomSocket(roomSlug: string): RoomSocketState {
+  const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<RoomSnapshotDto | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<'connecting' | 'connected' | 'reconnecting'>(
     'connecting',
   );
   const [djState, setDjState] = useState<DjState>('idle');
   const [djTranscript, setDjTranscript] = useState<string>('');
-  const [error, setError] = useState<string | null>(null);
+  const [errorKey, setErrorKey] = useState<MessageKey | null>(null);
 
   const hasWsSnapshotRef = useRef(false);
   const lastTickAtRef = useRef<number>(Date.now());
@@ -41,9 +43,9 @@ export function useRoomSocket(roomSlug: string): RoomSocketState {
         lastTickAtRef.current = Date.now();
         return snap;
       });
-      setError(null);
+      setErrorKey(null);
     } catch {
-      setError('电台信号暂时断开，正在努力重连…');
+      setErrorKey('电台信号暂时断开，正在努力重连…');
     }
   }, [roomSlug]);
 
@@ -70,7 +72,7 @@ export function useRoomSocket(roomSlug: string): RoomSocketState {
       ws.onmessage = (evt) => {
         try {
           const msg = JSON.parse(String(evt.data)) as WsEnvelope;
-          if (msg.event === 'room.snapshot') {
+          if (msg.event === 'room.snapshot' || msg.event === 'room.state') {
             hasWsSnapshotRef.current = true;
             lastTickAtRef.current = Date.now();
             setSnapshot(msg.payload as unknown as RoomSnapshotDto);
@@ -165,5 +167,12 @@ export function useRoomSocket(roomSlug: string): RoomSocketState {
     };
   }, [refresh, roomSlug]);
 
-  return { snapshot, connectionStatus, djState, djTranscript, error, refresh };
+  return {
+    snapshot,
+    connectionStatus,
+    djState,
+    djTranscript,
+    error: errorKey ? t(errorKey) : null,
+    refresh,
+  };
 }

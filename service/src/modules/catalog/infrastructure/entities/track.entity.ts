@@ -30,6 +30,9 @@ export class TrackEntity {
   @PrimaryKey({ type: 'uuid', defaultRaw: 'gen_random_uuid()' })
   id!: string;
 
+  @Property({ fieldName: 'track_no', type: 'integer' })
+  trackNo!: number;
+
   @ManyToOne(() => StationEntity, { fieldName: 'station_id', deleteRule: 'restrict', foreignKeyName: 'tracks_station_id_fkey', ref: true })
   station!: Ref<StationEntity>;
 
@@ -48,8 +51,8 @@ export class TrackEntity {
   @Property({ fieldName: 'vocal_style', type: 'string', length: 120, nullable: true })
   vocalStyle?: string | null;
 
-  @Property({ type: 'string', length: 32, default: 'zh' })
-  language = 'zh';
+  @Property({ type: 'string', length: 32, default: 'en' })
+  language = 'en';
 
   @Property({ type: 'text[]', columnType: 'text[]', defaultRaw: 'ARRAY[]::text[]' })
   tags: string[] = [];

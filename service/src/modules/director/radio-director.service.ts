@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -8,7 +9,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { EntityManager, LockMode } from '@mikro-orm/postgresql';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { RoomEntity } from '../station/infrastructure/entities/room.entity';
 import { StationEntity } from '../station/infrastructure/entities/station.entity';
 import { TrackEntity } from '../catalog/infrastructure/entities/track.entity';
@@ -17,6 +18,7 @@ import {
   PlayQueueItemType,
 } from './infrastructure/entities/play-queue-item.entity';
 import {
+  RequestLyricsMode,
   RequestSourceType,
   SongRequestEntity,
   WaitPolicy,
@@ -25,8 +27,16 @@ import { WorkerMetricEntity } from '../queue/infrastructure/entities/worker-metr
 import {
   computeQueueEtas,
   computeSpecHash,
+  DEFAULT_TRACK_DURATION_SEC,
+  MAX_TRACK_DURATION_SEC,
+  MIN_TRACK_DURATION_SEC,
+  mergeRoomSettings,
+  normalizeRoomSettings,
+  PersonaPreset,
   PlayQueueItemDto,
   RadioStateBriefDto,
+  RoomSettingsDto,
+  RoomSettingsPatch,
   RoomSnapshotDto,
   SongRequestDto,
   SOURCE_PRIORITY,
@@ -36,6 +46,7 @@ import {
 import { mapTrackToDto, TrackCatalogService } from '../catalog/track-catalog.service';
 import { MediaCommand, MediaWorkerClient } from './infrastructure/media-worker.client';
 import { RoomRealtimeGateway } from '../realtime/room-realtime.gateway';
+import { resolveRegenerateLyrics, resolveTrackCopy } from '../../common/track-copy';
 
 export interface CreateSongRequestInput {
   roomSlug: string;
@@ -43,6 +54,10 @@ export interface CreateSongRequestInput {
   sourceType: RequestSourceType;
   prompt: string;
   lyrics?: string;
+  requestedTitle?: string;
+  lyricsMode?: RequestLyricsMode;
+  targetBpm?: number;
+  targetMusicalKey?: string;
   vocalStyle?: string;
   language?: string;
   targetDurationSec?: number;
@@ -58,6 +73,19 @@ export interface CreateSongRequestResult {
   radio_state_brief: RadioStateBriefDto;
 }
 
+export interface SongRequestLifecycleEvent {
+  requestId: string;
+  trackId: string;
+  stationId: string;
+  roomSlug: string;
+  sourceType: RequestSourceType;
+}
+
+export interface SongRequestLifecycleHook {
+  onCompleted?(event: SongRequestLifecycleEvent): Promise<void> | void;
+  onFailed?(event: { requestId: string; errorCode: string | null }): Promise<void> | void;
+}
+
 interface AutofillPreset {
   prompt: string;
   vocalStyle?: string;
@@ -66,28 +94,28 @@ interface AutofillPreset {
 
 const AUTOFILL_TIME_SLOTS: Record<'morning' | 'afternoon' | 'evening' | 'night', AutofillPreset[]> = {
   morning: [
-    { prompt: '清晨微风原声吉他民谣，明亮通透的晨间咖啡馆氛围', vocalStyle: '清澈女声', language: 'zh' },
-    { prompt: '晨光里的轻快独立流行，温暖电钢琴与柔和鼓点', vocalStyle: '轻快男声', language: 'zh' },
+    { prompt: 'Morning breeze acoustic folk on bright, airy guitar with warm cafe ambience', vocalStyle: 'clear female vocal', language: 'en' },
+    { prompt: 'Sunlit indie pop with warm electric piano and soft drums', vocalStyle: 'bright male vocal', language: 'en' },
     { prompt: 'Morning sunlight acoustic indie folk, gentle breeze and soft piano', vocalStyle: 'soft female', language: 'en' },
-    { prompt: '清新晨间 Lo-Fi 纯音乐，柔和 Rhodes 电钢与微风鸟鸣', language: 'instrumental' },
+    { prompt: 'Fresh morning lo-fi instrumental with soft Rhodes and birdsong in the breeze', language: 'instrumental' },
   ],
   afternoon: [
-    { prompt: '午后阳光 City Pop，律动贝斯与清爽合成器，城市漫步感', vocalStyle: '慵懒女声', language: 'zh' },
-    { prompt: '温暖复古爵士流行，咖啡馆窗边的松弛午后节奏', vocalStyle: '温暖男声', language: 'zh' },
+    { prompt: 'Afternoon City Pop with groovy bass, clean synths and a sunny city walk', vocalStyle: 'lazy female vocal', language: 'en' },
+    { prompt: 'Warm retro jazz pop by a cafe window with a relaxed afternoon groove', vocalStyle: 'warm male vocal', language: 'en' },
     { prompt: 'Warm afternoon neo-soul groove, mellow electric guitar and Rhodes', vocalStyle: 'warm vocal', language: 'en' },
-    { prompt: '轻盈治愈系午后自习器乐，柔和木吉他与细腻钢琴', language: 'instrumental' },
+    { prompt: 'Light instrumental study music for a calm afternoon with soft acoustic guitar and delicate piano', language: 'instrumental' },
   ],
   evening: [
-    { prompt: '日落黄昏城市民谣，橘色晚霞与归途微风，温柔叙事感', vocalStyle: '温柔女声', language: 'zh' },
-    { prompt: '80 年代复古合成器流行，霓虹初上的城市夜景氛围', vocalStyle: '磁性男声', language: 'zh' },
+    { prompt: 'Sunset city folk with orange skies, a gentle homeward breeze and tender storytelling', vocalStyle: 'gentle female vocal', language: 'en' },
+    { prompt: 'Eighties retro synth pop with neon city lights coming on at dusk', vocalStyle: 'magnetic male vocal', language: 'en' },
     { prompt: 'Sunset dream pop with shimmering guitars and warm analog pads', vocalStyle: 'airy female', language: 'en' },
-    { prompt: '微醺傍晚 R&B 旋律，松弛节拍与丝滑电钢琴', vocalStyle: '柔和女声', language: 'zh' },
+    { prompt: 'Smooth evening R&B with a relaxed beat and silky electric piano', vocalStyle: 'soft female vocal', language: 'en' },
   ],
   night: [
-    { prompt: '雨夜城市民谣，窗外细雨与暖黄台灯，治愈系抒情旋律', vocalStyle: '轻柔女声', language: 'zh' },
-    { prompt: '深夜自习 Lo-Fi，温暖电钢琴、黑胶底噪与轻微雨声', language: 'instrumental' },
+    { prompt: 'Rainy night city folk with soft rain outside, a warm lamp and a tender melody', vocalStyle: 'soft female vocal', language: 'en' },
+    { prompt: 'Late night study lo-fi with warm electric piano, vinyl crackle and light rain', language: 'instrumental' },
     { prompt: 'Late night ambient synthwave, soft glowing neon and calm pulse', vocalStyle: 'dreamy vocal', language: 'en' },
-    { prompt: '深夜木吉他弹唱，安静陪伴感与温暖和声', vocalStyle: '低沉温柔男声', language: 'zh' },
+    { prompt: 'Late night acoustic guitar ballad with a quiet companionable mood and warm harmonies', vocalStyle: 'low gentle male vocal', language: 'en' },
   ],
 };
 
@@ -98,6 +126,15 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
   private autofillBootTimer: NodeJS.Timeout | null = null;
   private autofillTimer: NodeJS.Timeout | null = null;
   private autofillRunning = false;
+  private songRequestLifecycleHook: SongRequestLifecycleHook | null = null;
+
+  /**
+   * Optional launch integration hook. Existing radio flows do not need it;
+   * when unset the director behaves exactly as before.
+   */
+  setSongRequestLifecycleHook(hook: SongRequestLifecycleHook | null): void {
+    this.songRequestLifecycleHook = hook;
+  }
 
   constructor(
     private readonly em: EntityManager,
@@ -154,10 +191,30 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       for (const room of publicRooms) {
         await this.ensureRoomBroadcastAlive(forked, room);
       }
+      await this.checkPrivateRoomSleepTimers(forked);
     } catch (err) {
       this.logger.warn(`Auto-DJ tick skipped: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       this.autofillRunning = false;
+    }
+  }
+
+  private async checkPrivateRoomSleepTimers(em: EntityManager): Promise<void> {
+    const privateRooms = await em.find(RoomEntity, {
+      mode: 'private',
+      playbackState: 'playing',
+    });
+    const now = Date.now();
+    for (const room of privateRooms) {
+      const settings = normalizeRoomSettings(room.settingsJson);
+      if (!settings.sleep_timer_ends_at) continue;
+      const endsAt = Date.parse(settings.sleep_timer_ends_at);
+      if (!Number.isNaN(endsAt) && endsAt <= now) {
+        this.logger.log(`Sleep timer elapsed for private room '${room.slug}'; pausing playback`);
+        room.settingsJson = { ...settings, sleep_timer_ends_at: null };
+        await em.flush();
+        await this.pausePlayback(room.slug);
+      }
     }
   }
 
@@ -213,12 +270,17 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
     }
 
     const spec = await this.pickNextAutofillSpec(em, room, station);
-    const configuredDuration = Number(process.env.AUTOFILL_TARGET_DURATION_SEC ?? 120);
+    const configuredDuration = Number(
+      process.env.AUTOFILL_TARGET_DURATION_SEC ?? DEFAULT_TRACK_DURATION_SEC,
+    );
     const autofillDuration = Number.isFinite(configuredDuration)
-      ? Math.min(300, Math.max(15, Math.round(configuredDuration)))
-      : 120;
+      ? Math.min(
+          MAX_TRACK_DURATION_SEC,
+          Math.max(MIN_TRACK_DURATION_SEC, Math.round(configuredDuration)),
+        )
+      : DEFAULT_TRACK_DURATION_SEC;
     try {
-      await this.submitSongRequest({
+      const queued = await this.submitSongRequest({
         roomSlug: room.slug,
         sessionId: 'system:auto-dj',
         sourceType: 'autofill',
@@ -228,6 +290,10 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
         targetDurationSec: autofillDuration,
         waitPolicy: 'wait',
       });
+      if (queued.outcome === 'cache_hit') {
+        this.logger.warn(`Auto-DJ prompt hit the cache instead of queueing: ${spec.prompt}`);
+        return;
+      }
       this.logger.log(`Auto-DJ queued fresh track for room '${room.slug}': ${spec.prompt}`);
     } catch (err) {
       this.logger.warn(
@@ -256,18 +322,27 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       { room: room.id },
       { orderBy: { createdAt: 'DESC' }, limit: 12 },
     );
-    const recentTracks = await em.find(
+    // Check the whole available library, not just the latest page: a prompt
+    // whose original request fell out of the recent window would otherwise be
+    // selected again and hit the old cache forever (no new request is created).
+    const availableTracks = await em.find(
       TrackEntity,
       { station: station.id, audioStatus: 'available' },
-      { orderBy: { createdAt: 'DESC' }, limit: 12 },
+      { fields: ['caption'] },
     );
     const usedPrompts = new Set<string>([
       ...recentReqs.map((r) => r.prompt.trim()),
-      ...recentTracks.map((t) => t.caption.trim()),
+      ...availableTracks.map((t) => t.caption.trim()),
     ]);
     const wasUsed = (prompt: string): boolean => {
       for (const used of usedPrompts) {
-        if (used === prompt || used.startsWith(`${prompt}（`)) return true;
+        if (
+          used === prompt ||
+          used.startsWith(`${prompt}（`) ||
+          used.startsWith(`${prompt} (`)
+        ) {
+          return true;
+        }
       }
       return false;
     };
@@ -279,13 +354,223 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
     // All presets in this time slot were used recently; pick one with a gentle variation
     // so its specHash is fresh and ACE Music creates a new composition.
     const base = candidates[Math.floor(Math.random() * candidates.length)];
-    const moods = ['微光版', '木质温暖编曲', '空灵混响氛围', '慢板松弛律动', '午夜现场感'];
+    const moods = ['Faint Light Version', 'Warm Wooden Arrangement', 'Airy Reverb Mood', 'Slow Relaxed Groove', 'Midnight Live Feel'];
     const tag = moods[Math.floor(Math.random() * moods.length)];
     const suffix = `${tag} #${new Date().toISOString().slice(11, 16)}`;
     return {
       ...base,
-      prompt: `${base.prompt}（${suffix}）`,
+      prompt: `${base.prompt} (${suffix})`,
     };
+  }
+
+  async createOrGetPrivateRoom(params: {
+    sessionId: string;
+    name?: string;
+    stationSlug?: string;
+    personaPreset?: PersonaPreset;
+    djVoice?: string | null;
+  }): Promise<{ room: RoomSnapshotDto; created: boolean }> {
+    const existing = await this.em.findOne(
+      RoomEntity,
+      { mode: 'private', ownerSessionId: params.sessionId },
+      { populate: ['station', 'currentTrack'] },
+    );
+
+    if (existing) {
+      existing.lastActiveAt = new Date();
+      await this.em.flush();
+      const normalized = normalizeRoomSettings(existing.settingsJson);
+      await this.mediaClient.sendRoomCommand(existing.slug, {
+        type: 'update_audio_settings',
+        settings: normalized,
+      });
+      if (existing.playbackState === 'idle') {
+        await this.startPrivateRoomFromSharedCatalog(existing.slug);
+      } else if (existing.playbackState === 'playing' && existing.currentTrack?.isInitialized()) {
+        const currentTrack = existing.currentTrack.getEntity();
+        if (currentTrack.storageKey) {
+          // Rehydrate a mixer after a media-worker restart. play_track is a
+          // no-op when the same track is still playing (restart=false).
+          await this.mediaClient.sendRoomCommand(existing.slug, {
+            type: 'play_track',
+            storage_key: currentTrack.storageKey,
+            track_id: currentTrack.id,
+            title: currentTrack.title,
+            crossfade_ms: 0,
+            restart: false,
+          });
+        }
+      }
+      const snap = await this.getRoomSnapshotBySlug(existing.slug);
+      return { room: snap, created: false };
+    }
+
+    let station = params.stationSlug
+      ? await this.em.findOne(StationEntity, { slug: params.stationSlug })
+      : null;
+    if (!station) {
+      const publicRoom = await this.em.findOne(
+        RoomEntity,
+        { mode: 'public' },
+        { populate: ['station'], orderBy: { createdAt: 'ASC' } },
+      );
+      station = publicRoom?.station.getEntity() ?? (await this.em.findOne(StationEntity, {}));
+    }
+    if (!station) {
+      throw new NotFoundException({
+        code: 'STATION_NOT_FOUND',
+        message: 'No base station available to create a private room',
+      });
+    }
+
+    const slug = `priv-${randomBytes(4).toString('hex')}`;
+    const initialSettings = mergeRoomSettings(undefined, {
+      persona_preset: params.personaPreset,
+      dj_voice: params.djVoice,
+    });
+    const roomName = (params.name ?? '').trim() || '我的私人电台';
+    const created = this.em.create(RoomEntity, {
+      station: this.em.getReference(StationEntity, station.id, { wrapped: true }),
+      slug,
+      name: roomName,
+      mode: 'private',
+      ownerSessionId: params.sessionId,
+      settingsJson: { ...initialSettings },
+      lastActiveAt: new Date(),
+      playbackState: 'idle',
+      version: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    this.em.persist(created);
+    await this.em.flush();
+
+    const settingsResult = await this.mediaClient.sendRoomCommandWithStatus(created.slug, {
+      type: 'update_audio_settings',
+      settings: initialSettings,
+    });
+    if (!settingsResult.ok && settingsResult.status === 429) {
+      this.em.remove(created);
+      await this.em.flush();
+      throw new ConflictException({
+        code: 'PRIVATE_ROOM_LIMIT_REACHED',
+        message: 'Maximum active private rooms reached; close another room and try again.',
+      });
+    }
+    await this.startPrivateRoomFromSharedCatalog(created.slug);
+
+    const snap = await this.getRoomSnapshotBySlug(created.slug);
+    return { room: snap, created: true };
+  }
+
+  private async startPrivateRoomFromSharedCatalog(roomSlug: string): Promise<void> {
+    const room = await this.em.findOne(RoomEntity, { slug: roomSlug });
+    if (!room) return;
+    const availableCount = await this.em.count(TrackEntity, {
+      station: room.station.id,
+      audioStatus: 'available',
+    });
+    if (availableCount > 0) {
+      await this.advanceRoomPlayback(roomSlug, false);
+    }
+  }
+
+  async updateRoomSettings(params: {
+    roomSlug: string;
+    sessionId: string;
+    patch: RoomSettingsPatch;
+    bypassOwnerCheck?: boolean;
+  }): Promise<RoomSnapshotDto> {
+    let nextSettings!: RoomSettingsDto;
+
+    await this.em.transactional(async (tx) => {
+      const room = await tx.findOne(
+        RoomEntity,
+        { slug: params.roomSlug },
+        { lockMode: LockMode.PESSIMISTIC_WRITE },
+      );
+      if (!room) {
+        throw new NotFoundException({ code: 'ROOM_NOT_FOUND', message: `Room '${params.roomSlug}' not found` });
+      }
+      if (room.mode !== 'private') {
+        throw new ForbiddenException({
+          code: 'PUBLIC_ROOM_SETTINGS_FORBIDDEN',
+          message: 'Audio and persona settings can only be modified on private rooms',
+        });
+      }
+      if (!params.bypassOwnerCheck && room.ownerSessionId && room.ownerSessionId !== params.sessionId) {
+        throw new ForbiddenException({
+          code: 'NOT_ROOM_OWNER',
+          message: 'Only the private room owner can modify room settings',
+        });
+      }
+      nextSettings = mergeRoomSettings(room.settingsJson, params.patch);
+      room.settingsJson = { ...nextSettings };
+      room.lastActiveAt = new Date();
+      room.version += 1;
+      await tx.flush();
+    });
+
+    await this.mediaClient.sendRoomCommand(params.roomSlug, {
+      type: 'update_audio_settings',
+      settings: nextSettings,
+    });
+    const snap = await this.getRoomSnapshotBySlug(params.roomSlug);
+    this.broadcastRoomState(params.roomSlug, snap);
+    return snap;
+  }
+
+  async adjustPrivateVolume(params: {
+    roomSlug: string;
+    sessionId: string;
+    target: 'music' | 'dj';
+    level?: number;
+    delta?: number;
+    bypassOwnerCheck?: boolean;
+  }): Promise<RoomSnapshotDto> {
+    const room = await this.em.findOne(RoomEntity, { slug: params.roomSlug });
+    if (!room) {
+      throw new NotFoundException({ code: 'ROOM_NOT_FOUND', message: `Room '${params.roomSlug}' not found` });
+    }
+    const current = normalizeRoomSettings(room.settingsJson);
+    const currentValue = params.target === 'music' ? current.music_volume : current.dj_volume;
+    let nextValue = currentValue;
+    if (typeof params.level === 'number' && Number.isFinite(params.level)) {
+      nextValue = params.level > 1 ? params.level / 100 : params.level;
+    } else if (typeof params.delta === 'number' && Number.isFinite(params.delta)) {
+      const normalizedDelta = Math.abs(params.delta) > 1 ? params.delta / 100 : params.delta;
+      nextValue = currentValue + normalizedDelta;
+    }
+    const patch: RoomSettingsPatch =
+      params.target === 'music' ? { music_volume: nextValue } : { dj_volume: nextValue };
+    return this.updateRoomSettings({
+      roomSlug: params.roomSlug,
+      sessionId: params.sessionId,
+      patch,
+      bypassOwnerCheck: params.bypassOwnerCheck,
+    });
+  }
+
+  async deletePrivateRoom(roomSlug: string, sessionId: string): Promise<void> {
+    const room = await this.em.findOne(RoomEntity, { slug: roomSlug });
+    if (!room) {
+      throw new NotFoundException({ code: 'ROOM_NOT_FOUND', message: `Room '${roomSlug}' not found` });
+    }
+    if (room.mode !== 'private') {
+      throw new ForbiddenException({
+        code: 'CANNOT_DELETE_PUBLIC_ROOM',
+        message: 'Public rooms cannot be deleted',
+      });
+    }
+    if (room.ownerSessionId && room.ownerSessionId !== sessionId) {
+      throw new ForbiddenException({
+        code: 'NOT_ROOM_OWNER',
+        message: 'Only the private room owner can delete this room',
+      });
+    }
+    await this.mediaClient.sendRoomCommand(roomSlug, { type: 'close_room' });
+    this.em.remove(room);
+    await this.em.flush();
   }
 
   async getRoomSnapshotBySlug(roomSlug: string): Promise<RoomSnapshotDto> {
@@ -327,7 +612,7 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
     }
     const station = room.station.getEntity();
     const targetDuration = input.targetDurationSec ?? station.defaultDurationSec;
-    const language = input.language ?? 'zh';
+    const language = input.language ?? 'en';
     const prompt = input.prompt.trim();
     if (!prompt) {
       throw new BadRequestException({
@@ -335,16 +620,51 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
         message: 'A non-empty song description is required',
       });
     }
+    const providedLyrics = input.lyrics?.trim() || null;
+    const requestedTitle = input.requestedTitle?.trim().replace(/\s+/g, ' ') || null;
+    if (requestedTitle && requestedTitle.length > 160) {
+      throw new BadRequestException({
+        code: 'REQUESTED_TITLE_TOO_LONG',
+        message: 'A requested song title must be at most 160 characters',
+      });
+    }
+    const lyricsMode: RequestLyricsMode = input.lyricsMode ?? 'default';
+    if (!['default', 'generate', 'none'].includes(lyricsMode)) {
+      throw new BadRequestException({
+        code: 'INVALID_LYRICS_MODE',
+        message: 'lyrics_mode must be one of default, generate, none',
+      });
+    }
+    const targetBpm = input.targetBpm ?? null;
+    if (targetBpm !== null && (!Number.isInteger(targetBpm) || targetBpm < 40 || targetBpm > 220)) {
+      throw new BadRequestException({
+        code: 'INVALID_TARGET_BPM',
+        message: 'bpm must be an integer between 40 and 220',
+      });
+    }
+    const targetMusicalKey = input.targetMusicalKey?.trim() || null;
+    if (targetMusicalKey && targetMusicalKey.length > 64) {
+      throw new BadRequestException({
+        code: 'TARGET_MUSICAL_KEY_TOO_LONG',
+        message: 'A requested musical key must be at most 64 characters',
+      });
+    }
 
-    // 1. Exact cache hit check
-    const exactHit = await this.catalog.findExactCacheHit({
-      stationId: station.id,
-      prompt,
-      lyrics: input.lyrics,
-      vocalStyle: input.vocalStyle,
-      language,
-      targetDurationSec: targetDuration,
-    });
+    // 1. Exact cache hit check. A listener-chosen title or an explicit request
+    //    for freshly generated lyrics must not reuse an older distinct identity.
+    const exactHit =
+      !requestedTitle && !(lyricsMode === 'generate' && !providedLyrics)
+        ? await this.catalog.findExactCacheHit({
+            stationId: station.id,
+            prompt,
+            lyrics: providedLyrics,
+            vocalStyle: input.vocalStyle,
+            language,
+            targetDurationSec: targetDuration,
+            bpm: targetBpm,
+            musicalKey: targetMusicalKey,
+          })
+        : null;
 
     if (exactHit) {
       await this.enqueueTrackAndMaybeStart(room.slug, exactHit.id, 'replay', input.sessionId, null);
@@ -357,7 +677,7 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
     }
 
     // 2. Storage guard: reclaim 1 slot before admitting new work when at the
-    // station/global cap (default 100 tracks), so the library rolls over smoothly.
+    // station/global cap (default 1000 tracks), so generated tracks roll over without evicting the curated catalog.
     let usage = await this.catalog.getStorageUsage(station);
     if (usage.warningReached) {
       await this.catalog.runEvictionPass(station.id, { reserveSlots: 1 });
@@ -415,7 +735,11 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
         requesterSessionId: input.sessionId,
         sourceType: input.sourceType,
         prompt,
-        lyrics: input.lyrics?.trim() || null,
+        lyrics: providedLyrics,
+        requestedTitle,
+        lyricsMode,
+        targetBpm,
+        targetMusicalKey,
         vocalStyle: input.vocalStyle?.trim() || null,
         language,
         targetDurationSec: targetDuration,
@@ -655,7 +979,10 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       sessionId,
       sourceType: 'regenerate',
       prompt: track.caption,
-      lyrics: track.lyrics ?? undefined,
+      lyrics: resolveRegenerateLyrics({
+        lyrics: track.lyrics,
+        generationParamsJson: track.generationParamsJson,
+      }) ?? undefined,
       vocalStyle: track.vocalStyle ?? undefined,
       language: track.language,
       targetDurationSec: Math.round(Number(track.durationSec)),
@@ -732,6 +1059,13 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
         { lockMode: LockMode.PESSIMISTIC_WRITE },
       );
       if (!room) throw new NotFoundException({ code: 'ROOM_NOT_FOUND', message: 'Room not found' });
+      if (room.mode === 'private' && room.ownerSessionId && room.ownerSessionId !== sessionId) {
+        throw new ForbiddenException({
+          code: 'NOT_ROOM_OWNER',
+          message: 'Only the private room owner can use the microphone',
+        });
+      }
+      room.lastActiveAt = new Date();
       const now = new Date();
       const occupied =
         room.micHolderSessionId !== null &&
@@ -857,11 +1191,17 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
     id: string;
     room_id: string;
     station_id: string;
+    source_type: RequestSourceType;
     prompt: string;
     lyrics: string | null;
     vocal_style: string | null;
     language: string;
     target_duration_sec: number;
+    requested_title: string | null;
+    lyrics_mode: RequestLyricsMode;
+    target_bpm: number | null;
+    target_musical_key: string | null;
+    recent_titles: string[];
   } | null> {
     // Reclaim expired leases first
     await this.reclaimExpiredLeases();
@@ -883,16 +1223,32 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       req.attemptCount += 1;
       req.leaseExpiresAt = new Date(Date.now() + 60 * 1000);
       req.generationStartedAt = new Date();
+      const recentTracks = await tx.find(
+        TrackEntity,
+        { station: req.station.id },
+        {
+          fields: ['title'],
+          // Station-scoped; trackNo deterministically breaks equal createdAt values.
+          orderBy: { createdAt: 'DESC', trackNo: 'DESC' },
+          limit: 20,
+        },
+      );
       await tx.flush();
       return {
         id: req.id,
         room_id: req.room.id,
         station_id: req.station.id,
+        source_type: req.sourceType,
         prompt: req.prompt,
         lyrics: req.lyrics ?? null,
         vocal_style: req.vocalStyle ?? null,
         language: req.language,
         target_duration_sec: req.targetDurationSec,
+        requested_title: req.requestedTitle ?? null,
+        lyrics_mode: req.lyricsMode ?? 'default',
+        target_bpm: req.targetBpm ?? null,
+        target_musical_key: req.targetMusicalKey ?? null,
+        recent_titles: recentTracks.map((t) => t.title),
       };
     });
 
@@ -919,6 +1275,9 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
     bpm?: number | null;
     musicalKey?: string | null;
     tags?: string[];
+    lyrics?: string | null;
+    titleSource?: 'llm' | 'fallback' | 'user' | null;
+    lyricsSource?: 'user' | 'llm' | 'none' | null;
   }): Promise<void> {
     const completed = await this.em.transactional(async (tx) => {
       const req = await tx.findOne(
@@ -949,21 +1308,47 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      const resolvedCopy = resolveTrackCopy({
+        request: {
+          lyrics: req.lyrics,
+          sourceType: req.sourceType,
+          language: req.language,
+        },
+        worker: {
+          lyrics: params.lyrics,
+          lyricsSource: params.lyricsSource,
+          titleSource: params.titleSource,
+        },
+      });
+      for (const warning of resolvedCopy.warnings) {
+        this.logger.warn(`Song request ${req.id}: ${warning}`);
+      }
+      const finalLyrics = resolvedCopy.lyrics;
+      const finalTitle = req.requestedTitle?.trim() || params.title;
+      const titleSource = req.requestedTitle?.trim() ? 'user' : resolvedCopy.titleSource;
+      // Cache identity uses the final lyrics, not the request input. A prompt-only
+      // request therefore intentionally misses a cache entry holding LLM lyrics.
       const specHash = computeSpecHash({
         stationId: station.id,
         prompt: req.prompt,
-        lyrics: req.lyrics,
+        lyrics: finalLyrics,
         vocalStyle: req.vocalStyle,
         language: req.language,
         targetDurationSec: req.targetDurationSec,
+        bpm: req.targetBpm ?? null,
+        musicalKey: req.targetMusicalKey ?? null,
       });
 
+      const numberRows = await tx.getConnection().execute<Array<{ nextval: string }>>(
+        `select nextval('tracks_track_no_seq') as nextval`,
+      );
       const track = tx.create(TrackEntity, {
+        trackNo: Number(numberRows[0].nextval),
         station: tx.getReference(StationEntity, station.id, { wrapped: true }),
         specHash,
-        title: params.title,
+        title: finalTitle,
         caption: req.prompt,
-        lyrics: req.lyrics ?? null,
+        lyrics: finalLyrics,
         vocalStyle: req.vocalStyle ?? null,
         language: req.language,
         tags: params.tags ?? [],
@@ -976,6 +1361,12 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
           vocal_style: req.vocalStyle,
           language: req.language,
           target_duration_sec: req.targetDurationSec,
+          ...(req.requestedTitle ? { requested_title: req.requestedTitle } : {}),
+          ...(req.lyricsMode !== 'default' ? { lyrics_mode: req.lyricsMode } : {}),
+          ...(req.targetBpm !== null && req.targetBpm !== undefined ? { target_bpm: req.targetBpm } : {}),
+          ...(req.targetMusicalKey ? { target_musical_key: req.targetMusicalKey } : {}),
+          ...(titleSource ? { title_source: titleSource } : {}),
+          lyrics_source: resolvedCopy.lyricsSource,
         },
         storageDriver: 'local',
         storageKey: params.storageKey,
@@ -1028,6 +1419,22 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    // Launch timeline hook: a generated launch request is scheduled next in the
+    // virtual timeline. Failures never block legacy queueing/completion.
+    if (this.songRequestLifecycleHook?.onCompleted) {
+      try {
+        await this.songRequestLifecycleHook.onCompleted({
+          requestId: params.requestId,
+          trackId: completed.trackId,
+          stationId: completed.stationId,
+          roomSlug: completed.roomSlug,
+          sourceType: completed.sourceType,
+        });
+      } catch (err) {
+        this.logger.error('Song request completion hook failed', err);
+      }
+    }
+
     // Enqueue newly generated track into PlayQueue and auto-start if room is idle/dj_holding
     const startedNow = await this.enqueueTrackAndMaybeStart(
       completed.roomSlug,
@@ -1059,6 +1466,8 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
     retryable: boolean;
   }): Promise<void> {
     let roomSlug: string | null = null;
+    let finalStatus: SongRequestEntity['status'] | null = null;
+    let finalErrorCode: string | null = null;
     await this.em.transactional(async (tx) => {
       const req = await tx.findOne(
         SongRequestEntity,
@@ -1076,9 +1485,21 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       } else {
         req.status = 'failed';
       }
+      finalStatus = req.status;
+      finalErrorCode = req.errorCode ?? null;
       await tx.flush();
       await this.recomputeQueueEtas(tx);
     });
+    if (finalStatus === 'failed' && this.songRequestLifecycleHook?.onFailed) {
+      try {
+        await this.songRequestLifecycleHook.onFailed({
+          requestId: params.requestId,
+          errorCode: finalErrorCode,
+        });
+      } catch (err) {
+        this.logger.error('Song request failure hook failed', err);
+      }
+    }
     if (roomSlug) {
       const snap = await this.getRoomSnapshotBySlug(roomSlug);
       this.broadcastQueueUpdate(roomSlug, snap);
@@ -1518,6 +1939,8 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       slug: room.slug,
       name: room.name,
       mode: room.mode,
+      owner_session_id: room.ownerSessionId ?? null,
+      settings: normalizeRoomSettings(room.settingsJson),
       version: room.version,
       station: {
         id: station.id,
@@ -1553,6 +1976,10 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
       source_type: req.sourceType,
       prompt: req.prompt,
       lyrics: req.lyrics ?? null,
+      requested_title: req.requestedTitle ?? null,
+      lyrics_mode: req.lyricsMode ?? 'default',
+      target_bpm: req.targetBpm ?? null,
+      target_musical_key: req.targetMusicalKey ?? null,
       vocal_style: req.vocalStyle ?? null,
       language: req.language,
       target_duration_sec: req.targetDurationSec,
@@ -1578,6 +2005,16 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
         started_at: snap.playback_started_at,
         next_track: snap.next_track,
       },
+    });
+  }
+
+  private broadcastRoomState(roomSlug: string, snap: RoomSnapshotDto): void {
+    this.realtime.broadcast(roomSlug, {
+      event: 'room.state',
+      room_id: snap.id,
+      version: snap.version,
+      timestamp: new Date().toISOString(),
+      payload: snap,
     });
   }
 

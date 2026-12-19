@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 
 export type RoomEventName =
   | 'room.snapshot'
+  | 'room.state'
   | 'playback.changed'
   | 'queue.updated'
   | 'request.status_changed'

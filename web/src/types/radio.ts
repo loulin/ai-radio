@@ -25,6 +25,7 @@ export interface StationDto {
 
 export interface TrackDto {
   id: string;
+  track_no: number;
   station_id: string;
   title: string;
   caption: string;
@@ -72,11 +73,35 @@ export interface PlayQueueItemDto {
   enqueued_by_session_id: string | null;
 }
 
+export type AmbientSoundPreset = 'none' | 'rain' | 'cafe' | 'train' | 'white_noise';
+export type PersonaPreset =
+  | 'late_night_companion'
+  | 'casual_friend'
+  | 'focus_buddy'
+  | 'sleep_whisper';
+
+export interface RoomSettingsDto {
+  music_volume: number;
+  dj_volume: number;
+  ducking_db: number;
+  ambient_sound: AmbientSoundPreset;
+  ambient_volume: number;
+  dj_voice: string | null;
+  persona_preset: PersonaPreset;
+  sleep_timer_ends_at: string | null;
+}
+
+export type RoomSettingsPatch = Partial<RoomSettingsDto> & {
+  sleep_timer_minutes?: number;
+};
+
 export interface RoomSnapshotDto {
   id: string;
   slug: string;
   name: string;
   mode: 'public' | 'private';
+  owner_session_id?: string | null;
+  settings?: RoomSettingsDto;
   version: number;
   station: StationDto;
   playback_state: PlaybackState;
@@ -92,6 +117,11 @@ export interface RoomSnapshotDto {
     expires_at: string | null;
   };
   listener_count: number;
+}
+
+export interface CreatePrivateRoomResponse {
+  room: RoomSnapshotDto;
+  created: boolean;
 }
 
 export interface CreateSongRequestResponse {

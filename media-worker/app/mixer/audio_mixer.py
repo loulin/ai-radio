@@ -22,6 +22,7 @@ FRAME_MS = 20
 SAMPLES_PER_FRAME = SAMPLE_RATE * FRAME_MS // 1000  # 960 samples = 1920 bytes mono PCM16
 CROSSFADE_MS = 2500
 CROSSFADE_SAMPLES = SAMPLE_RATE * CROSSFADE_MS // 1000
+DEFAULT_TRACK_GAP_MS = 2000
 DUCK_GAIN = 10 ** (-14.0 / 20.0)  # ~0.1995 (-14 dB)
 ATTACK_STEPS = max(1, 200 // FRAME_MS)  # 200ms duck down
 RELEASE_HOLD_FRAMES = 500 // FRAME_MS  # 500ms hold
@@ -90,6 +91,7 @@ class RoomAudioMixer:
         on_dj_chunk_completed: Callable[[str, str, str], Awaitable[None]] | None = None,
         on_dj_run_completed: Callable[[str, str], Awaitable[None]] | None = None,
         on_dj_run_stopped: Callable[[str, str, int], Awaitable[None]] | None = None,
+        track_gap_ms: int = DEFAULT_TRACK_GAP_MS,
     ) -> None:
         self.room_id = room_id
         self._store = store
@@ -112,6 +114,8 @@ class RoomAudioMixer:
         self._fadeout_pos = 0
         self._crossfade_frames = 0
         self._nearly_ended_sent = False
+        self._track_gap_frames = max(0, round(track_gap_ms / FRAME_MS))
+        self._gap_frames_remaining = 0
 
         self._dj_chunks: deque[_QueuedDjChunk] = deque()
         self._dj_done_runs: set[tuple[str, str]] = set()
@@ -121,7 +125,27 @@ class RoomAudioMixer:
         self._duck_hold_frames = 0
         self._listener_active = False
 
+        # Per-room adjustable soundstage controls (primarily used by private rooms)
+        self._music_volume = 1.0
+        self._dj_volume = 1.0
+        self._duck_target_gain = DUCK_GAIN
+
         self._listeners: set[asyncio.Queue[bytes]] = set()
+
+    def update_audio_settings(
+        self,
+        *,
+        music_volume: float | None = None,
+        dj_volume: float | None = None,
+        ducking_db: float | None = None,
+    ) -> None:
+        if music_volume is not None and math.isfinite(music_volume):
+            self._music_volume = max(0.0, min(1.0, float(music_volume)))
+        if dj_volume is not None and math.isfinite(dj_volume):
+            self._dj_volume = max(0.0, min(1.0, float(dj_volume)))
+        if ducking_db is not None and math.isfinite(ducking_db):
+            clamped_db = max(-30.0, min(0.0, float(ducking_db)))
+            self._duck_target_gain = 10 ** (clamped_db / 20.0)
 
     def subscribe(self) -> asyncio.Queue[bytes]:
         q: asyncio.Queue[bytes] = asyncio.Queue(maxsize=64)
@@ -195,6 +219,7 @@ class RoomAudioMixer:
         self._music_pos = 0
         self._current_storage_key = storage_key
         self._nearly_ended_sent = False
+        self._gap_frames_remaining = 0
         self._paused = False
 
     def pause(self) -> None:
@@ -231,15 +256,16 @@ class RoomAudioMixer:
         return played_ms
 
     def step_duck_gain(self, speech_active: bool) -> float:
+        target = self._duck_target_gain
         if speech_active:
             self._duck_hold_frames = RELEASE_HOLD_FRAMES
-            step = (1.0 - DUCK_GAIN) / ATTACK_STEPS
-            self._duck_gain = max(DUCK_GAIN, self._duck_gain - step)
+            step = max(0.001, (1.0 - target) / ATTACK_STEPS)
+            self._duck_gain = max(target, self._duck_gain - step)
         else:
             if self._duck_hold_frames > 0:
                 self._duck_hold_frames -= 1
             else:
-                step = (1.0 - DUCK_GAIN) / RELEASE_STEPS
+                step = max(0.001, (1.0 - target) / RELEASE_STEPS)
                 self._duck_gain = min(1.0, self._duck_gain + step)
         return self._duck_gain
 
@@ -249,68 +275,56 @@ class RoomAudioMixer:
         nearly_ended = False
         track_ended = False
 
-        if not self._paused and self._music_samples is not None:
-            rem = len(self._music_samples) - self._music_pos
-            take = min(SAMPLES_PER_FRAME, max(0, rem))
-            if take > 0:
-                music[:take] = self._music_samples[self._music_pos : self._music_pos + take]
-                self._music_pos += take
+        if not self._paused:
+            if self._music_samples is not None:
+                rem = len(self._music_samples) - self._music_pos
+                take = min(SAMPLES_PER_FRAME, max(0, rem))
+                if take > 0:
+                    music[:take] = self._music_samples[self._music_pos : self._music_pos + take]
+                    self._music_pos += take
 
-            # Apply crossfade with previous track tail if active
-            if self._fadeout_samples is not None and self._crossfade_frames > 0:
-                fade_rem = len(self._fadeout_samples) - self._fadeout_pos
-                ftake = min(SAMPLES_PER_FRAME, max(0, fade_rem))
-                if ftake > 0:
-                    alpha = min(1.0, self._music_pos / max(1, self._crossfade_frames * SAMPLES_PER_FRAME))
-                    tail = self._fadeout_samples[self._fadeout_pos : self._fadeout_pos + ftake]
-                    music[:ftake] = music[:ftake] * alpha + tail * (1.0 - alpha)
-                    self._fadeout_pos += ftake
-                    if alpha >= 1.0:
+                # Apply crossfade with previous track tail if active. This is only
+                # used for explicit mid-track transitions (for example skip).
+                if self._fadeout_samples is not None and self._crossfade_frames > 0:
+                    fade_rem = len(self._fadeout_samples) - self._fadeout_pos
+                    ftake = min(SAMPLES_PER_FRAME, max(0, fade_rem))
+                    if ftake > 0:
+                        alpha = min(1.0, self._music_pos / max(1, self._crossfade_frames * SAMPLES_PER_FRAME))
+                        tail = self._fadeout_samples[self._fadeout_pos : self._fadeout_pos + ftake]
+                        music[:ftake] = music[:ftake] * alpha + tail * (1.0 - alpha)
+                        self._fadeout_pos += ftake
+                        if alpha >= 1.0:
+                            self._fadeout_samples = None
+                    else:
                         self._fadeout_samples = None
-                else:
-                    self._fadeout_samples = None
 
-            rem_after = len(self._music_samples) - self._music_pos
-            if not self._nearly_ended_sent and rem_after <= SAMPLE_RATE * 5:
-                self._nearly_ended_sent = True
-                nearly_ended = True
+                rem_after = len(self._music_samples) - self._music_pos
+                if not self._nearly_ended_sent and rem_after <= SAMPLE_RATE * 5:
+                    self._nearly_ended_sent = True
+                    nearly_ended = True
 
-            # True 2.5s crossfade when the next track was pre-decoded.  The
-            # transition is reported at fade start so the control plane can
-            # advance its authoritative current item while audio is still mixed.
-            if (
-                self._preloaded_samples is not None
-                and self._fadeout_samples is None
-                and rem_after <= CROSSFADE_SAMPLES
-            ):
-                self._fadeout_samples = self._music_samples[self._music_pos :]
-                self._fadeout_pos = 0
-                self._crossfade_frames = max(1, CROSSFADE_SAMPLES // SAMPLES_PER_FRAME)
-                self._music_samples = self._preloaded_samples
-                self._music_pos = 0
-                self._current_storage_key = self._preloaded_key
-                self._preloaded_samples = None
-                self._preloaded_key = None
-                self._nearly_ended_sent = True
-                track_ended = True
-                rem_after = len(self._music_samples)
-
-            if rem_after <= 0:
-                if self._preloaded_samples is not None:
-                    # Fallback when the crossfade window was missed.
-                    self._music_samples = self._preloaded_samples
-                    self._music_pos = 0
-                    self._current_storage_key = self._preloaded_key
-                    self._fadeout_samples = None
-                    self._crossfade_frames = 0
-                    self._nearly_ended_sent = False
-                    self._preloaded_samples = None
-                    self._preloaded_key = None
-                else:
+                # Let the track play through its natural ending, then enter a
+                # short silence before the next track starts. The preloaded
+                # next track is not started until the gap has fully elapsed.
+                if rem_after <= 0:
                     self._music_samples = None
                     self._music_pos = 0
                     self._current_storage_key = None
-                track_ended = True
+                    self._fadeout_samples = None
+                    self._fadeout_pos = 0
+                    self._crossfade_frames = 0
+                    if self._track_gap_frames > 0:
+                        self._gap_frames_remaining = self._track_gap_frames
+                    else:
+                        self._finish_track_gap()
+                        track_ended = True
+            elif self._gap_frames_remaining > 0:
+                self._gap_frames_remaining -= 1
+                if self._gap_frames_remaining == 0:
+                    self._finish_track_gap()
+                    # Report the transition once the next track actually starts
+                    # (or once the control plane must pick a fallback).
+                    track_ended = True
 
         # Render DJ voice frame
         dj = np.zeros(SAMPLES_PER_FRAME, dtype=np.float32)
@@ -338,9 +352,20 @@ class RoomAudioMixer:
 
         speech_active = filled > 0 or self._listener_active
         gain = self.step_duck_gain(speech_active)
-        mixed = np.clip(music * gain + dj, -1.0, 1.0)
+        mixed = np.clip(music * (gain * self._music_volume) + dj * self._dj_volume, -1.0, 1.0)
         pcm16 = (mixed * 32767.0).astype(np.int16).tobytes()
         return pcm16, completed_chunks, completed_runs, nearly_ended, track_ended
+
+    def _finish_track_gap(self) -> None:
+        """Promote the preloaded track, if any, when the inter-track gap is over."""
+        self._gap_frames_remaining = 0
+        if self._preloaded_samples is not None:
+            self._music_samples = self._preloaded_samples
+            self._music_pos = 0
+            self._current_storage_key = self._preloaded_key
+            self._preloaded_samples = None
+            self._preloaded_key = None
+            self._nearly_ended_sent = False
 
     async def _mix_loop(self) -> None:
         loop = asyncio.get_running_loop()

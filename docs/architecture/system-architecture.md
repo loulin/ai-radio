@@ -80,7 +80,7 @@ flowchart TB
 ### 2.2 媒体与推理面模块（Python）
 
 1. **Live Gateway（实时语音网关）**
-   - 维护浏览器连麦上行音频通道与 Live API 实时会话；v1 默认通过 `MOSSLiveProviderAdapter` 接入 **MOSS-Live 1.1**（`wss://api.mosi.cn/v1/realtime?model=moss-live-1.1`），默认 DJ 音色为「奈芙尔」，详见[MOSS-Live 1.1 接入与实时协议规范](./moss-live-integration.md)。
+   - 维护浏览器连麦上行音频通道与 Live API 实时会话；v1 默认通过 `MOSSLiveProviderAdapter` 接入 **MOSS-Live 1.1**（`wss://api.mosi.cn/v1/realtime?model=moss-live-1.1`），默认 DJ 音色为「暖暖」，详见[MOSS-Live 1.1 接入与实时协议规范](./moss-live-integration.md)。
    - 接入前必须向 NestJS 控制面校验 `mic_lease_token`，确保同一房间同时仅 1 名听众向 Live API 发送语音。
    - 执行回声隔离策略：**仅将用户麦克风 `16 kHz` 单声道 PCM16 纯人声上行送入 Live API（无人连麦时发静音帧维持时钟），严禁将节目音乐混音流回送给 Live API**，避免 AI DJ 将歌声误判为听众说话。
    - 处理语义判停与打断（barge-in）：收到 `response.audio.stop` 时立即通知 `Audio Mixer` 清空 DJ 播放缓冲并回传 `playback.stopped`（含已播毫秒数），支持自然打断与续说。
@@ -91,7 +91,7 @@ flowchart TB
    - 作为公共电台的单一混音总线，将 `Track` 音乐流与 `Live Gateway` 下发的 DJ 语音流（MOSS-Live 1.1 输出 `48 kHz` 单声道 PCM16）混合为唯一一条实时节目音频流，再向房间内所有 Web 听众扇出（单房间只混音一次）。
    - 向 `Live Gateway` 回传 DJ 音频块播放完成事件（`playback.chunk.completed` / `playback.completed` / `playback.stopped`），驱动 MOSS-Live 1.1 的精确播报进度感知。
    - **自动 Ducking**：当 DJ 说话或连麦听众发言时，音乐轨道在 `200ms` 内平滑衰减至 `-14 dB`；发言结束并静默 `500ms` 后在 `600ms` 内平滑恢复至 `0 dB`。
-   - **曲末交叉淡化（Crossfade）**：距当前曲目结束前 `2.5s` 启动淡出，同时拉起下一首曲目淡入；若下一首未就绪且策略为 `wait`，则平滑淡出并向控制面发送 `track_ended_waiting` 事件，触发 DJ 主动播报撑场。
+   - **自然曲尾与曲间停顿**：曲目完整播放到自然结尾，不提前截断、不与下一首重叠；随后静音 `TRACK_GAP_MS`（默认 `2000ms`）作为换歌呼吸感，再开始已预解码的下一首。`track_ended` 在停顿结束、下一首真正开始时才上报控制面，保证界面进度与音频同步；若下一首未就绪且策略为 `wait`，则等待控制面指令并触发 DJ 主动播报撑场。手动切歌（`skip`）不等待曲间停顿，仍以约 `0.5s` 的快速淡入淡出即时响应。
 
 3. **ACE Music Worker（音乐生成与转码器）**
    - 独立常驻进程，通过控制面租约接口拉取待生成任务，单 GPU 默认并发度为 `1`（避免显存争抢和吞吐抖动）。

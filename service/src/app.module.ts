@@ -5,8 +5,9 @@ import { RoomRealtimeGateway } from './modules/realtime/room-realtime.gateway';
 import { MediaWorkerClient } from './modules/director/infrastructure/media-worker.client';
 import { TrackCatalogService } from './modules/catalog/track-catalog.service';
 import { RadioDirectorService } from './modules/director/radio-director.service';
-import { RadioPublicController } from './modules/station/radio-public.controller';
+import { PrivateRoomsController, RadioPublicController } from './modules/station/radio-public.controller';
 import { LiveBridgeInternalController } from './modules/live-bridge/live-bridge.controller';
+import { LAUNCH_CONTROLLERS, LAUNCH_PROVIDERS } from './modules/launch/launch.module';
 
 @Controller()
 class HealthController {
@@ -21,7 +22,19 @@ class HealthController {
     ConfigModule.forRoot({ isGlobal: true }),
     DatabaseModule,
   ],
-  controllers: [HealthController, RadioPublicController, LiveBridgeInternalController],
-  providers: [RoomRealtimeGateway, MediaWorkerClient, TrackCatalogService, RadioDirectorService],
+  controllers: [
+    HealthController,
+    RadioPublicController,
+    PrivateRoomsController,
+    LiveBridgeInternalController,
+    ...LAUNCH_CONTROLLERS,
+  ],
+  providers: [
+    RoomRealtimeGateway,
+    MediaWorkerClient,
+    TrackCatalogService,
+    RadioDirectorService,
+    ...LAUNCH_PROVIDERS,
+  ],
 })
 export class AppModule {}

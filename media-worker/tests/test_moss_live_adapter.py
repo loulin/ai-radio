@@ -14,7 +14,7 @@ from app.live_gateway.moss_adapter import (
 from app.live_gateway.radio_context import RadioStateBrief, parse_room_context
 
 STATION_VOICE = "11111111-2222-3333-4444-555555555555"
-DEFAULT_VOICE = "84f41cc8-f60e-4f3b-9d83-e7c0a7823f27"
+DEFAULT_VOICE = "6c3152b1-1d4f-4e49-ade3-09f447712fec"
 
 ROOM_STATE = {
     "id": "room-1",
@@ -72,6 +72,16 @@ def _state_transport(holder: dict, calls: list[httpx.Request] | None = None, fai
     return httpx.MockTransport(handler)
 
 
+@pytest.mark.asyncio
+async def test_session_payload_defaults_to_english_reply_language(make_adapter) -> None:
+    adapter = make_adapter(_state_transport({"state": ROOM_STATE}))
+    public_payload = adapter._build_session_payload()
+    assert public_payload["reply_language"] == "en"
+    private_adapter = make_adapter(_state_transport({"state": ROOM_STATE}), is_private=True)
+    private_payload = private_adapter._build_session_payload()
+    assert private_payload["reply_language"] == "en"
+
+
 @pytest.fixture
 async def make_adapter():
     clients: list[httpx.AsyncClient] = []
@@ -122,6 +132,12 @@ def test_radio_state_brief_text_contains_playing_next_and_queue() -> None:
     assert "生成队列 2 首" in text
     assert "45 秒后完成" in text
     assert brief.to_context()["current_track_remaining_sec"] == 95
+
+
+def test_default_dj_persona_uses_warmth_name() -> None:
+    assert DJ_PERSONA["name"] == "暖暖"
+    assert "暖暖" in DJ_PERSONA["aliases"]
+    assert DJ_PERSONA["prompt"].startswith("你是暖暖")
 
 
 def test_parse_room_context_tolerates_partial_payload() -> None:

@@ -71,7 +71,7 @@ stateDiagram-v2
 
 ### 3.1 缓存检索与复用
 
-- **精确命中**：对 `(station_id, normalized_prompt, normalized_lyrics, vocal_style, language, duration_bucket)` 计算 SHA-256 `spec_hash`。若存在 `audio_status = 'available'` 的同哈希 `Track`，直接命中复用。
+- **精确命中**：对 `(station_id, normalized_prompt, normalized_lyrics, vocal_style, language, duration_bucket, optional_bpm, optional_musical_key)` 计算 SHA-256 `spec_hash`。若存在 `audio_status = 'available'` 的同哈希 `Track`，直接命中复用；带显式 `requested_title` 或 `lyrics_mode=generate` 的提交跳过命中（避免错误复用旧歌名/旧歌词）。
 - **相似旧歌推荐（用于 `old_first`）**：在同 `station_id` 且 `audio_status = 'available'` 的曲库中，综合风格标签交集、语言一致、人声类型匹配与全文检索（PostgreSQL `pg_trgm` / `tsvector`）按相关性排序，并排除最近 5 首刚播过的曲目，返回 Top 3 候选，由首条作为默认兜底曲。
 
 ### 3.2 双池存储与额度上限
@@ -80,10 +80,10 @@ stateDiagram-v2
 
 | 额度维度 | 默认首数上限 | 默认容量上限 | 预警水位（触发淘汰） | 硬上限（暂停新生成） |
 | :--- | :--- | :--- | :--- | :--- |
-| **电台级 (`station`)** | `100` 首可用音频 | `1 GB` | `85%` | `95%` |
-| **全局级 (`global`)** | `100` 首可用音频 | `5 GB` | `85%` | `95%` |
+| **电台级 (`station`)** | `1000` 首可用音频 | `8 GiB` | `85%` | `95%` |
+| **全局级 (`global`)** | `1000` 首可用音频 | `8 GiB` | `85%` | `95%` |
 
-曲目数达到上限时立即触发回收（默认预留 1 个槽位）；容量水位按上表的 85% / 95% 控制。
+曲目数达到上限时立即触发回收（默认预留 1 个槽位）；容量水位按上表的 85% / 95% 控制。自动淘汰只作用于有生成谱系（`song_requests.result_track_id`）的曲目；策展导入的曲目保持受保护。
 
 ### 3.3 永不淘汰集合（热池 `HotPool`）与淘汰顺序
 
@@ -93,9 +93,7 @@ stateDiagram-v2
 3. 关联的 `SongRequest` 处于 `queued`、`generating` 或 `ready`；
 4. 已被标记固定收藏（`Track.is_pinned = true`）。
 
-超出预警水位时，后台淘汰任务按以下严格顺序从非热池的历史池回收：
-1. **阶段一（TTL 过期）**：`is_pinned = false` 且 `last_played_at`（若未播则 `created_at`）早于 `now() - 7 days` 的曲目，按最久未播优先；
-2. **阶段二（LRU + LFU 混合）**：仍超限时，按 `(play_count ASC, COALESCE(last_played_at, created_at) ASC)` 淘汰最少重播且最久未播的曲目。
+超出预警水位时，后台淘汰任务从非热池的历史池回收，按生成顺序优先淘汰最旧的音频（`track_no ASC` / 最早 `created_at` 优先），让可用缓存始终跟随最近生成的曲目。若媒体服务删除音频失败，则保留该曲目的 `available` 状态并跳过，等待下次淘汰重试，避免出现“已标记归档但文件仍占用空间”的情况。
 
 **删音频留元数据原则**：
 - 淘汰动作仅删除 `AudioStore` 中对应的二进制文件，随后在 PostgreSQL 中将 `Track.audio_status` 更新为 `evicted`、`audio_size_bytes = 0`、`evicted_at = now()`，保留 `title`、`caption`、`lyrics`、`vocal_style`、`language`、`duration_sec`、`bpm`、`musical_key`、`generation_params`、`seed` 等全部配方元数据。
@@ -111,8 +109,8 @@ stateDiagram-v2
 | :--- | :--- | :--- |
 | `stations` | 电台配置 | `id`, `slug` (UNIQUE), `name`, `dj_persona`, `dj_voice`, `music_dna_json`, `default_bpm`, `default_key`, `default_duration_sec`, `max_tracks`, `max_storage_bytes` |
 | `rooms` | 直播房间权威状态 | `id`, `station_id` (FK), `slug` (UNIQUE), `mode` (`public`/`private`), `playback_state`, `current_track_id` (FK), `current_play_queue_item_id`, `playback_started_at`, `mic_holder_session_id`, `mic_lease_expires_at`, `version` |
-| `tracks` | 成曲元数据与音频资产 | `id`, `station_id` (FK), `spec_hash`, `title`, `caption`, `lyrics`, `vocal_style`, `language`, `duration_sec`, `bpm`, `musical_key`, `seed`, `generation_params_json`, `storage_driver`, `storage_key`, `audio_codec`, `audio_size_bytes`, `audio_status` (`pending`/`available`/`evicted`), `is_pinned`, `play_count`, `last_played_at`, `evicted_at` |
-| `song_requests` | 点歌单与生成队列 | `id`, `room_id` (FK), `station_id` (FK), `requester_session_id`, `source_type` (`voice`/`text`/`regenerate`/`autofill`), `prompt`, `lyrics`, `vocal_style`, `language`, `target_duration_sec`, `wait_policy` (`wait`/`old_first`), `status`, `priority`, `eta_seconds`, `matched_track_id` (FK), `result_track_id` (FK), `worker_id`, `lease_expires_at`, `attempt_count`, `error_code`, `idempotency_key` (UNIQUE) |
+| `tracks` | 成曲元数据与音频资产 | `id`, `track_no`（按创建顺序递增的曲目编号）, `station_id` (FK), `spec_hash`, `title`, `caption`, `lyrics`, `vocal_style`, `language`, `duration_sec`, `bpm`, `musical_key`, `seed`, `generation_params_json`, `storage_driver`, `storage_key`, `audio_codec`, `audio_size_bytes`, `audio_status` (`pending`/`available`/`evicted`), `is_pinned`, `play_count`, `last_played_at`, `evicted_at` |
+| `song_requests` | 点歌单与生成队列 | `id`, `room_id` (FK), `station_id` (FK), `requester_session_id`, `source_type` (`voice`/`text`/`regenerate`/`autofill`), `prompt`, `lyrics`, `requested_title`, `lyrics_mode` (`default`/`generate`/`none`), `target_bpm`, `target_musical_key`, `vocal_style`, `language`, `target_duration_sec`, `wait_policy` (`wait`/`old_first`), `status`, `priority`, `eta_seconds`, `matched_track_id` (FK), `result_track_id` (FK), `worker_id`, `lease_expires_at`, `attempt_count`, `error_code`, `idempotency_key` (UNIQUE) |
 | `play_queue_items` | 房间播放队列 | `id`, `room_id` (FK), `track_id` (FK), `song_request_id` (FK, nullable), `item_type` (`requested`/`cached_fallback`/`replay`/`autofill`), `status` (`queued`/`playing`/`played`/`skipped`), `position`, `enqueued_by_session_id`, `started_at`, `ended_at` |
 | `worker_metrics` | ACE Worker 吞吐与心跳 | `worker_id` (PK), `model_name`, `status` (`online`/`busy`/`offline`), `throughput_ratio`, `last_heartbeat_at`, `active_request_id` |
 

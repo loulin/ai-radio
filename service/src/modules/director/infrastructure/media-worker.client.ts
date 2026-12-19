@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { RoomSettingsDto } from '../../../common/domain.types';
 
 export type MediaCommand =
   | {
@@ -12,7 +13,14 @@ export type MediaCommand =
   | { type: 'preload_track'; storage_key: string; track_id: string }
   | { type: 'pause' }
   | { type: 'resume' }
-  | { type: 'force_dj_announce'; kind: string; instructions: string };
+  | { type: 'force_dj_announce'; kind: string; instructions: string }
+  | { type: 'update_audio_settings'; settings: RoomSettingsDto }
+  | { type: 'close_room' };
+
+export interface MediaCommandResult {
+  ok: boolean;
+  status: number | null;
+}
 
 @Injectable()
 export class MediaWorkerClient {
@@ -28,7 +36,10 @@ export class MediaWorkerClient {
     return process.env.INTERNAL_TOKEN ?? 'ai-radio-local-internal-token';
   }
 
-  async sendRoomCommand(roomSlug: string, command: MediaCommand): Promise<boolean> {
+  async sendRoomCommandWithStatus(
+    roomSlug: string,
+    command: MediaCommand,
+  ): Promise<MediaCommandResult> {
     const endpoint = `${this.getBaseUrl()}/media/v1/rooms/${encodeURIComponent(roomSlug)}/commands`;
     try {
       const res = await fetch(endpoint, {
@@ -42,13 +53,17 @@ export class MediaWorkerClient {
       });
       if (!res.ok) {
         this.logger.warn(`Media worker command ${command.type} returned ${res.status}`);
-        return false;
+        return { ok: false, status: res.status };
       }
-      return true;
+      return { ok: true, status: res.status };
     } catch (err) {
       this.logger.warn(`Media worker unreachable for ${command.type}: ${String(err)}`);
-      return false;
+      return { ok: false, status: null };
     }
+  }
+
+  async sendRoomCommand(roomSlug: string, command: MediaCommand): Promise<boolean> {
+    return (await this.sendRoomCommandWithStatus(roomSlug, command)).ok;
   }
 
   async deleteAudioAsset(storageKey: string): Promise<boolean> {
@@ -67,6 +82,24 @@ export class MediaWorkerClient {
     } catch (err) {
       this.logger.warn(`Failed to delete audio asset ${storageKey}: ${String(err)}`);
       return false;
+    }
+  }
+
+  async fetchAudioAsset(storageKey: string): Promise<Buffer | null> {
+    const endpoint = `${this.getBaseUrl()}/media/v1/storage/audio?storage_key=${encodeURIComponent(storageKey)}`;
+    try {
+      const res = await fetch(endpoint, {
+        headers: { 'X-Internal-Token': this.getInternalToken() },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!res.ok) {
+        this.logger.warn(`Media worker audio download for ${storageKey} returned ${res.status}`);
+        return null;
+      }
+      return Buffer.from(await res.arrayBuffer());
+    } catch (err) {
+      this.logger.warn(`Failed to fetch audio asset ${storageKey}: ${String(err)}`);
+      return null;
     }
   }
 }

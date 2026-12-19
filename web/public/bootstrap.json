@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "api_origin": "https://radio-api.lodejs.org",
+  "cdn_origin": "https://radio-cdn.lodejs.org",
+  "web_origin": "https://radio.lodejs.org",
+  "legal": {
+    "privacy_url": "https://radio.lodejs.org/privacy",
+    "terms_url": "https://radio.lodejs.org/terms",
+    "support_email": "radio-support@lodejs.org"
+  },
+  "min_supported_version": "1.0.0",
+  "latest_version": "1.0.0",
+  "maintenance": {
+    "enabled": false,
+    "message": ""
+  },
+  "fallback_playlist_url": "https://radio-cdn.lodejs.org/manifests/fallback.json",
+  "updated_at": "2026-12-19T00:00:00Z"
+}

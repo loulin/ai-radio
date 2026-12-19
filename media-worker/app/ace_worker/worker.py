@@ -19,6 +19,13 @@ import httpx
 import numpy as np
 
 from app.storage.audio_store import AudioStore
+from app.text_model.generator import (
+    GeneratedTrackCopy,
+    TITLE_HARD_WIDTH_DEFAULT,
+    TrackCopyGenerator,
+    fallback_title,
+    is_valid_title,
+)
 
 logger = logging.getLogger("ai-radio.ace-worker")
 
@@ -94,7 +101,7 @@ class MockACEMusicBackend(ACEMusicBackend):
         wav_path = out_dir / f"{task['id']}.wav"
         await asyncio.to_thread(_synthesize_mock_wav, wav_path, dur, seed)
 
-        short_title = prompt.strip().replace("\n", " ")[:24] or "深夜即兴曲"
+        short_title = fallback_title(prompt, hard_width=TITLE_HARD_WIDTH_DEFAULT)
         return GenerationResult(
             wav_path=wav_path,
             title=short_title,
@@ -169,13 +176,26 @@ class HttpACEMusicBackend(ACEMusicBackend):
         prompt = str(task.get("prompt", "")).strip()
         vocal = str(task.get("vocal_style") or "").strip()
         caption = f"{prompt}, {vocal} vocal" if vocal else prompt
+        language = str(task.get("language") or "en").strip()
         payload: dict[str, Any] = {
             "caption": caption[:2048],
             "lyrics": str(task.get("lyrics") or ""),
-            "language": str(task.get("language") or "zh"),
             "duration": int(task.get("target_duration_sec", 60)),
             "streaming": True,
         }
+        # ACE Music only accepts 2-3 letter language codes. "instrumental" is
+        # this app's pseudo-language and means no sung language at all, so omit
+        # the field instead of sending an invalid code (ACE would 400).
+        if language.lower() != "instrumental":
+            payload["language"] = language
+        # Optional explicit music controls the listener gave to the live host.
+        # ACE Music reads these as bpm / keyscale; when absent it decides freely.
+        raw_bpm = task.get("target_bpm")
+        if isinstance(raw_bpm, int) and not isinstance(raw_bpm, bool):
+            payload["bpm"] = raw_bpm
+        raw_musical_key = task.get("target_musical_key")
+        if isinstance(raw_musical_key, str) and raw_musical_key.strip():
+            payload["keyscale"] = raw_musical_key.strip()
 
         song_id: str | None = None
         try:
@@ -234,7 +254,7 @@ class HttpACEMusicBackend(ACEMusicBackend):
         key = str(metadata.get("keyscale") or "C minor")
         result = GenerationResult(
             wav_path=flac_path,
-            title=prompt[:24] or f"ACE Music {song_id[:8]}",
+            title=fallback_title(prompt, hard_width=TITLE_HARD_WIDTH_DEFAULT),
             actual_duration_sec=duration,
             seed=seed,
             bpm=bpm,
@@ -284,20 +304,26 @@ class ACEMusicWorkerLoop:
         internal_token: str,
         store: AudioStore,
         backend: ACEMusicBackend,
+        copy_generator: TrackCopyGenerator | None = None,
         model_name: str = "ace-music-local",
         http_trust_env: bool = False,
+        http_client: httpx.AsyncClient | None = None,
+        title_hard_width: int = TITLE_HARD_WIDTH_DEFAULT,
     ) -> None:
         self._worker_id = worker_id
         self._control_plane_url = control_plane_url.rstrip("/")
         self._internal_token = internal_token
         self._store = store
         self._backend = backend
+        self._copy_generator = copy_generator
         self._model_name = model_name
+        self._title_hard_width = max(8, title_hard_width)
 
         self._running = False
         self._active_request_id: str | None = None
         self._tasks: list[asyncio.Task[None]] = []
-        self._http = httpx.AsyncClient(timeout=10.0, trust_env=http_trust_env)
+        self._owns_http = http_client is None
+        self._http = http_client or httpx.AsyncClient(timeout=10.0, trust_env=http_trust_env)
 
     async def start(self) -> None:
         if self._running:
@@ -312,7 +338,8 @@ class ACEMusicWorkerLoop:
         self._running = False
         for t in self._tasks:
             t.cancel()
-        await self._http.aclose()
+        if self._owns_http:
+            await self._http.aclose()
 
     async def _heartbeat_loop(self) -> None:
         while self._running:
@@ -357,32 +384,72 @@ class ACEMusicWorkerLoop:
         with tempfile.TemporaryDirectory(prefix="ai-radio-gen-") as tmp:
             tmp_dir = Path(tmp)
             try:
-                gen = await self._backend.generate(task, tmp_dir)
+                copy: GeneratedTrackCopy | None = None
+                copy_ms = 0
+                if self._copy_generator:
+                    copy_started = time.monotonic()
+                    try:
+                        copy = await self._copy_generator.generate(task)
+                    except Exception as exc:
+                        copy = self._fallback_copy(task)
+                        logger.warning(
+                            "Track copy generation failed for %s; continuing with fallback title (copy_ms=%d): %s",
+                            req_id,
+                            int((time.monotonic() - copy_started) * 1000),
+                            exc,
+                        )
+                    copy_ms = int((time.monotonic() - copy_started) * 1000)
+
+                ace_task = dict(task)
+                injected_lyrics = self._lyrics_for_ace(task, copy)
+                if injected_lyrics is not None:
+                    ace_task["lyrics"] = injected_lyrics
+
+                gen = await self._backend.generate(ace_task, tmp_dir)
                 final_path, codec = await asyncio.to_thread(transcode_to_opus_or_wav, gen.wav_path, tmp_dir)
                 ext = "opus" if codec == "opus" else "wav"
                 storage_key = f"tracks/{station_id}/{req_id}.{ext}"
                 size_bytes = self._store.put_file(storage_key, final_path)
                 wall_sec = max(0.1, time.monotonic() - started)
 
+                complete_payload: dict[str, Any] = {
+                    "worker_id": self._worker_id,
+                    "title": self._completion_title(task, copy),
+                    "storage_key": storage_key,
+                    "audio_codec": codec,
+                    "audio_size_bytes": size_bytes,
+                    "actual_duration_sec": gen.actual_duration_sec,
+                    "generation_wall_sec": round(wall_sec, 3),
+                    "seed": gen.seed,
+                    "bpm": gen.bpm,
+                    "musical_key": gen.musical_key,
+                    "tags": gen.tags,
+                }
+                if copy:
+                    complete_payload["lyrics"] = copy.lyrics
+                    complete_payload["title_source"] = (
+                        copy.title_source
+                        if complete_payload["title"] == copy.title
+                        else "fallback"
+                    )
+                    complete_payload["lyrics_source"] = copy.lyrics_source
+
                 complete_resp = await self._http.post(
                     f"{self._control_plane_url}/internal/v1/workers/requests/{req_id}/complete",
                     headers={"X-Internal-Token": self._internal_token},
-                    json={
-                        "worker_id": self._worker_id,
-                        "title": gen.title,
-                        "storage_key": storage_key,
-                        "audio_codec": codec,
-                        "audio_size_bytes": size_bytes,
-                        "actual_duration_sec": gen.actual_duration_sec,
-                        "generation_wall_sec": round(wall_sec, 3),
-                        "seed": gen.seed,
-                        "bpm": gen.bpm,
-                        "musical_key": gen.musical_key,
-                        "tags": gen.tags,
-                    },
+                    json=complete_payload,
                 )
                 complete_resp.raise_for_status()
-                logger.info("Completed song request %s -> %s (%.1fs wall)", req_id, storage_key, wall_sec)
+                logger.info(
+                    "Completed song request %s -> %s (%.1fs wall) "
+                    "title_source=%s lyrics_source=%s copy_ms=%d",
+                    req_id,
+                    storage_key,
+                    wall_sec,
+                    complete_payload.get("title_source"),
+                    complete_payload.get("lyrics_source"),
+                    copy_ms,
+                )
             except Exception as exc:
                 logger.exception("Generation failed for %s: %s", req_id, exc)
                 try:
@@ -400,3 +467,64 @@ class ACEMusicWorkerLoop:
                     pass
             finally:
                 self._active_request_id = None
+
+    def _fallback_copy(self, task: dict[str, Any]) -> GeneratedTrackCopy:
+        raw_lyrics = task.get("lyrics")
+        user_lyrics = (raw_lyrics.strip() if isinstance(raw_lyrics, str) else "") or None
+        raw_recent = task.get("recent_titles")
+        recent_titles = (
+            [t for t in raw_recent if isinstance(t, str) and t.strip()]
+            if isinstance(raw_recent, list)
+            else []
+        )
+        raw_language = task.get("language")
+        language = (
+            raw_language.strip() if isinstance(raw_language, str) else ""
+        ) or "en"
+        return GeneratedTrackCopy(
+            title=fallback_title(
+                str(task.get("prompt") or ""),
+                hard_width=self._title_hard_width,
+                recent_titles=recent_titles,
+                language=language,
+            ),
+            lyrics=user_lyrics,
+            title_source="fallback",
+            lyrics_source="user" if user_lyrics else "none",
+        )
+
+    def _completion_title(
+        self, task: dict[str, Any], copy: GeneratedTrackCopy | None
+    ) -> str:
+        """Final completion title: user titles pass through; generated/fallback
+        titles must be clean ASCII English, even when the prompt or backend title
+        is in another language."""
+        if copy is not None and copy.title.strip():
+            title = copy.title.strip()
+            if copy.title_source == "user" or is_valid_title(
+                title, hard_width=self._title_hard_width
+            ):
+                return title
+        raw_requested = task.get("requested_title")
+        if isinstance(raw_requested, str) and raw_requested.strip():
+            return raw_requested.strip()[:160]
+        return fallback_title(
+            str(task.get("prompt") or ""),
+            hard_width=self._title_hard_width,
+            language=str(task.get("language") or "en"),
+        )
+
+    @staticmethod
+    def _lyrics_for_ace(task: dict[str, Any], copy: GeneratedTrackCopy | None) -> str | None:
+        """Only copy-generated lyrics for requested, non-instrumental songs may reach ACE."""
+        if copy is None or copy.lyrics_source != "llm":
+            return None
+        if not (copy.lyrics or "").strip():
+            return None
+        if str(task.get("lyrics") or "").strip():
+            return None
+        source_type = str(task.get("source_type") or "").strip().lower()
+        language = str(task.get("language") or "").strip().lower()
+        if source_type == "autofill" or language == "instrumental":
+            return None
+        return copy.lyrics

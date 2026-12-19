@@ -89,8 +89,46 @@ async def test_http_ace_deletes_library_song_after_fetch(tmp_path: Path) -> None
     # Exactly one delete, aimed at the song this call just rendered.
     assert fake.library_calls == [{"action": "delete_song", "id": "song-1"}]
     assert fake.created_payloads[0]["caption"] == "雨夜城市民谣"
+    assert "bpm" not in fake.created_payloads[0]
+    assert "keyscale" not in fake.created_payloads[0]
 
 
+@pytest.mark.asyncio
+async def test_http_ace_omits_language_for_instrumental(tmp_path: Path) -> None:
+    fake = FakeACEMusic(song_id="song-instrumental")
+    async with _client_for(fake) as client:
+        backend = HttpACEMusicBackend("http://ace.test", http_client=client)
+        await backend.generate(
+            {
+                "id": "req-instrumental",
+                "prompt": "清晨 Lo-Fi 纯音乐",
+                "language": "instrumental",
+                "target_duration_sec": 30,
+            },
+            tmp_path,
+        )
+    payload = fake.created_payloads[0]
+    assert "language" not in payload
+    assert payload["caption"] == "清晨 Lo-Fi 纯音乐"
+
+@pytest.mark.asyncio
+async def test_http_ace_forwards_explicit_bpm_and_keyscale(tmp_path: Path) -> None:
+    fake = FakeACEMusic(song_id="song-options")
+    async with _client_for(fake) as client:
+        backend = HttpACEMusicBackend("http://ace.test", http_client=client)
+        await backend.generate(
+            {
+                "id": "req-options",
+                "prompt": "雨夜城市民谣",
+                "target_duration_sec": 30,
+                "target_bpm": 128,
+                "target_musical_key": "F# minor",
+            },
+            tmp_path,
+        )
+    payload = fake.created_payloads[0]
+    assert payload["bpm"] == 128
+    assert payload["keyscale"] == "F# minor"
 @pytest.mark.asyncio
 async def test_http_ace_library_delete_failure_keeps_finished_audio(
     tmp_path: Path, caplog

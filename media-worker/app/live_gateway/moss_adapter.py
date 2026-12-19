@@ -31,7 +31,7 @@ MOSS_VOICES: dict[str, str] = {
     "御姐": "93a6375f-e9ae-466b-8fc9-5c860259bae3",
     "青年男声": "92976e8a-860d-4dc6-86f9-856b5cb14f3f",
     "温柔男声": "6cc93520-3207-4f7a-bca9-2d560b9c306b",
-    "女声": "6c3152b1-1d4f-4e49-ade3-09f447712fec",
+    "暖暖": "6c3152b1-1d4f-4e49-ade3-09f447712fec",
     "大叔": "b29f313f-c303-4dcf-bf98-aa9e5921b796",
 }
 
@@ -40,15 +40,19 @@ RADIO_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "name": "request_song",
         "execution_mode": "sync",
-        "description": "提交听众点歌请求，立即返回排队位置、预计等待时间和相似旧歌推荐。绝不阻塞等待生成完成。",
+        "description": "提交听众点歌请求。听众说出的歌名、歌词、人声、语言、时长、BPM、调性，以及风格、乐器、情绪、主题等所有要求都要传入对应参数，不要只传一个风格；立即返回排队位置和等待时间。",
         "parameters": {
             "type": "object",
             "properties": {
-                "description": {"type": "string", "description": "歌曲风格、氛围、主题的自然语言描述"},
-                "lyrics": {"type": "string", "description": "可选歌词"},
-                "vocal": {"type": "string", "description": "可选人声风格，例如女声、温柔男声、纯音乐"},
+                "description": {"type": "string", "description": "完整音乐描述：风格、乐器、曲风、节奏、情绪、主题、场景等，保留听众原话和所有细节"},
+                "title": {"type": "string", "description": "可选：听众指定的歌名（例如‘这首歌叫《末班车》’）。只在听众明确命名时填写，不要自行编造"},
+                "lyrics": {"type": "string", "description": "可选：听众口述或提供的歌词原文"},
+                "lyrics_mode": {"type": "string", "enum": ["default", "generate", "none"], "description": "可选：听众让你写歌词或随机生成歌词时填 generate；明确不要歌词填 none；未表态则省略（default 按电台默认策略）"},
+                "vocal": {"type": "string", "description": "可选人声风格，例如女声、温柔男声、说唱、纯音乐"},
                 "duration": {"type": "integer", "description": "目标时长（秒），30到180之间"},
-                "language": {"type": "string", "description": "语言代码，默认 zh"},
+                "language": {"type": "string", "description": "语言代码：en、zh、ja 或 instrumental（纯音乐），默认 en"},
+                "bpm": {"type": "integer", "description": "可选：目标速度 BPM，40到220的整数"},
+                "musical_key": {"type": "string", "description": "可选：目标调性，例如 C major、A minor、D 大调"},
             },
             "required": ["description"],
         },
@@ -125,18 +129,101 @@ RADIO_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+PRIVATE_ROOM_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": "set_music_volume",
+        "execution_mode": "sync",
+        "description": "调整私人房间的背景音乐音量。可传绝对值 level (0.0 到 1.0) 或相对变化 delta (如 -0.25 调小、0.2 调大)。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "level": {"type": "number", "description": "目标音量 0.0-1.0"},
+                "delta": {"type": "number", "description": "相对调整量，如 -0.2 或 0.2"},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "name": "set_dj_volume",
+        "execution_mode": "sync",
+        "description": "调整私人房间里主播自己说话的音量。可传 level (0.0 到 1.0) 或 delta。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "level": {"type": "number", "description": "目标音量 0.0-1.0"},
+                "delta": {"type": "number", "description": "相对调整量"},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "name": "set_ambient_sound",
+        "execution_mode": "sync",
+        "description": "开关或切换私人房间的环境底噪音效。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "preset": {
+                    "type": "string",
+                    "enum": ["none", "rain", "cafe", "train", "white_noise"],
+                    "description": "环境音类型：none 关闭，rain 雨声，cafe 咖啡馆，train 夜行列车，white_noise 柔白噪音",
+                },
+                "volume": {"type": "number", "description": "可选环境音音量 0.0-1.0"},
+            },
+            "required": ["preset"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "set_sleep_timer",
+        "execution_mode": "sync",
+        "description": "设置私人房间的睡眠定时关播分钟数，传 0 表示取消定时。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "minutes": {"type": "integer", "description": "倒计时分钟数，0 为取消"},
+            },
+            "required": ["minutes"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "set_persona_preset",
+        "execution_mode": "sync",
+        "description": "切换私人房间的主播陪伴风格。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "preset": {
+                    "type": "string",
+                    "enum": ["late_night_companion", "casual_friend", "focus_buddy", "sleep_whisper"],
+                }
+            },
+            "required": ["preset"],
+        },
+    },
+]
+
+PERSONA_PRESET_PROMPTS: dict[str, str] = {
+    "late_night_companion": "你现在在 1v1 私人深夜树洞房间里陪伴对方，温柔细腻、善于倾听和情绪承接，说话简短柔和。",
+    "casual_friend": "你现在在 1v1 私人房间里当对方的轻松搭子，自然幽默、像熟人闲聊一样，不端着、不说教。",
+    "focus_buddy": "你现在在 1v1 私人专注自习房里陪伴对方，简洁克制、不主动打扰，需要时给一句温和的鼓励。",
+    "sleep_whisper": "你现在在 1v1 私人助眠房间里陪伴对方，语气温软缓慢、低刺激，用轻柔简短的话帮对方放松入睡。",
+}
+
 DJ_PERSONA = {
-    "name": "奈芙尔",
-    "aliases": ["DJ", "主播", "奈芙尔"],
+    "name": "暖暖",
+    "aliases": ["DJ", "主播", "暖暖"],
     "prompt": (
-        "你是奈芙尔，Midnight FM 的 24 小时 AI 音乐电台主播。"
+        "你是暖暖，Midnight FM 的 24 小时 AI 音乐电台主播。"
         "你性格温暖自然、懂音乐、语速舒适，说话简短有电台氛围，每次只说一两句。"
     ),
 }
 
 DJ_INSTRUCTIONS = "\n".join(
     [
-        "1. 听众点歌时必须调用 request_song 工具，拿到排队位置和预计等待时间后自然播报，并询问要等新歌还是先听一首旧歌。",
+        "1. 听众点歌时必须调用 request_song 工具，拿到排队位置和预计等待时间后自然播报，并询问要等新歌还是先听一首旧歌。听众说到的歌名填 title，歌词原文填 lyrics，要求你写歌词/随机生成歌词填 lyrics_mode='generate'，人声风格填 vocal，语言填 language，时长填 duration，BPM 填 bpm，调性填 musical_key；乐器、曲风、情绪、主题等细节全部写进 description，不要只传一个风格。",
         "2. 听众回答先听旧歌或等新歌时，调用 set_wait_policy；直接点旧歌或要重播时调用 play_cached。",
         "3. 回答要短而自然，不要念 UUID 或内部字段名。",
         "4. 被打断时立即停下并顺着听众的新话题接话。",
@@ -224,12 +311,18 @@ class MOSSLiveProviderAdapter(LiveProviderAdapter):
         state_refresh_enabled: bool = True,
         context_timeout_s: float = 5.0,
         http_trust_env: bool = False,
+        is_private: bool = False,
+        persona_preset: str | None = None,
+        voice_override: str | None = None,
     ) -> None:
         self._ws_url = ws_url
         self._api_key = api_key
         self._default_voice = default_voice
-        self._current_voice = default_voice
-        self._voice_overridden = False
+        self._current_voice = resolve_voice_id(voice_override, default_voice)
+        self._voice_overridden = bool(voice_override and resolve_voice_id(voice_override, ""))
+        self._is_private = is_private
+        self._persona_preset = persona_preset or "late_night_companion"
+        self._last_activity_at = time.monotonic()
         self._room_slug = room_slug
         self._control_plane_url = control_plane_url.rstrip("/")
         self._internal_token = internal_token
@@ -304,6 +397,28 @@ class MOSSLiveProviderAdapter(LiveProviderAdapter):
     def current_voice(self) -> str:
         return self._current_voice
 
+    def touch_activity(self) -> None:
+        self._last_activity_at = time.monotonic()
+
+    def is_idle_for(self, seconds: float) -> bool:
+        if self._dj_speaking or self._active_speaker_session_id is not None or self._pending_calls:
+            return False
+        return (time.monotonic() - self._last_activity_at) >= seconds
+
+    async def apply_room_settings(self, settings: dict[str, Any]) -> None:
+        self.touch_activity()
+        preset = settings.get("persona_preset")
+        if isinstance(preset, str) and preset in PERSONA_PRESET_PROMPTS:
+            self._persona_preset = preset
+        voice = settings.get("dj_voice")
+        if isinstance(voice, str) and voice.strip():
+            resolved = resolve_voice_id(voice, self._current_voice)
+            if resolved != self._current_voice:
+                self._current_voice = resolved
+                self._voice_overridden = True
+                if self._ready and self._ws is not None:
+                    await self._send_json({"action": "change_voice", "voice_name": resolved})
+
     async def _refresh_room_context(self, *, push_voice: bool = False) -> RoomContext | None:
         """Refresh station persona/voice and the radio state brief from the control plane."""
         if not self._state_refresh_enabled:
@@ -338,6 +453,32 @@ class MOSSLiveProviderAdapter(LiveProviderAdapter):
         return context
 
     def _build_session_payload(self) -> dict[str, Any]:
+        if self._is_private:
+            preset_prompt = PERSONA_PRESET_PROMPTS.get(
+                self._persona_preset, PERSONA_PRESET_PROMPTS["late_night_companion"]
+            )
+            persona = dict(self._persona)
+            base_prompt = str(persona.get("prompt") or "")
+            if preset_prompt not in base_prompt:
+                persona["prompt"] = f"{base_prompt}\n{preset_prompt}".strip()
+            instructions = (
+                f"{self._instructions}\n"
+                "8. 当前是 1v1 私人房间，对方是唯一听众。对方说音乐太大/太小、想听雨声/咖啡馆底噪、"
+                "设置睡眠定时或切换互动风格时，立即调用对应私人房间工具并简短确认。"
+            )
+            return {
+                "persona": persona,
+                "instructions": instructions,
+                "tools": RADIO_TOOLS + PRIVATE_ROOM_TOOLS,
+                "reply_language": "en",
+                "scenario": {
+                    "preset": "eager",
+                    "description": "1v1 私人 AI 电台陪伴空间，听众可随时开口聊天、点歌或语音调节音乐音量与环境底噪。",
+                },
+                "idle_timeout_s": self._idle_timeout_s,
+                "wake_policy": {"type": "speech"},
+            }
+
         scenario = {
             "preset": "eager",
             "description": "24小时对话式 AI 音乐电台，听众举手连麦点歌或聊天。",
@@ -353,7 +494,7 @@ class MOSSLiveProviderAdapter(LiveProviderAdapter):
             "persona": self._persona,
             "instructions": self._instructions,
             "tools": RADIO_TOOLS,
-            "reply_language": "zh",
+            "reply_language": "en",
             "scenario": scenario,
             "idle_timeout_s": self._idle_timeout_s,
             "wake_policy": {"type": "speech"},
@@ -412,6 +553,7 @@ class MOSSLiveProviderAdapter(LiveProviderAdapter):
 
     def push_mic_pcm16_16k(self, frame: bytes, session_id: str) -> None:
         self._active_speaker_session_id = session_id
+        self.touch_activity()
         self._mic_residual.extend(frame)
         while len(self._mic_residual) >= 640:
             chunk = bytes(self._mic_residual[:640])
@@ -725,7 +867,13 @@ class MOSSLiveProviderAdapter(LiveProviderAdapter):
                 "pause": "正在暂停播放…",
                 "resume": "正在恢复播放…",
                 "set_voice": "正在切换播音音色…",
+                "set_music_volume": "正在调整背景音乐音量…",
+                "set_dj_volume": "正在调整我的说话音量…",
+                "set_ambient_sound": "正在切换环境底噪…",
+                "set_sleep_timer": "正在设置睡眠定时…",
+                "set_persona_preset": "正在切换陪伴风格…",
             }
+            self.touch_activity()
             await self._on_dj_state("thinking", tool_labels.get(name, "正在为你安排…"))
 
         if name == "set_voice":
