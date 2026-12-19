@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../design_system/design_system.dart';
+import '../../i18n/app_localizations.dart';
 import 'launch_keys.dart';
 
 enum LaunchLegalDocument { privacy, terms }
@@ -68,7 +69,7 @@ LaunchLegalContent launchLegalContent(
           ),
           const LaunchLegalSection(
             'AI-generated content',
-            'All music and captions on Midnight FM are made with artificial intelligence. There are no human hosts or human voices. We identify AI-generated content in the app. AI can be inaccurate, incomplete or surprising. It is for entertainment and is not professional advice.',
+            'All music, any vocals and captions on Midnight FM are made with artificial intelligence. All vocals are synthetic; there are no live human hosts or live callers. We identify AI-generated content in the app. AI can be inaccurate, incomplete or surprising. It is for entertainment and is not professional advice.',
           ),
           const LaunchLegalSection(
             'Sharing and service providers',
@@ -76,7 +77,7 @@ LaunchLegalContent launchLegalContent(
           ),
           LaunchLegalSection(
             'Your choices and contact',
-            'You can ask us to access, correct or delete the song ideas and reports linked to your guest pass, or ask a privacy question, by emailing $email. Deleting the app removes the guest pass stored on your device. We may update this policy; material changes will appear here and in the app.',
+            'You can ask us to access, correct or delete the song ideas and reports linked to your guest pass, or ask a privacy question, by emailing $email. Deleting the app removes Liked and Recent from this device. The guest pass expires after 30 days; on iOS a copy may remain in the Keychain after the app is deleted, and you can email us to ask for data linked to it to be deleted sooner. We may update this policy; material changes will appear here and in the app.',
           ),
         ],
       );
@@ -93,11 +94,11 @@ LaunchLegalContent launchLegalContent(
           ),
           const LaunchLegalSection(
             'The service',
-            'Midnight FM is a radio station. Music and captions are made with AI. There are no human hosts or human voices. We play songs from the station songbook and may offer song ideas, reporting and other features. Features can change, be limited by daily limits, or pause for maintenance. No account is needed to listen. The station is a live broadcast: the progress display is read-only, you cannot seek or skip ahead, and pressing play after a pause rejoins the live station at its current point.',
+            'Midnight FM is a radio station. Music, any vocals and captions are made with AI. All vocals are synthetic; there are no live human hosts or live callers. We play songs from the station songbook and may offer song ideas, reporting and other features. Features can change, be limited by daily limits, or pause for maintenance. No account is needed to listen. The station is a live broadcast: the progress display is read-only, you cannot seek or skip ahead, and pressing play after a pause rejoins the live station at its current point.',
           ),
           const LaunchLegalSection(
             'AI-generated content and licence to listen',
-            'All music and captions are made with AI. There are no human hosts or human voices. We grant you a limited, personal, non-exclusive, non-transferable, revocable licence to listen to the station for personal, non-commercial use. You may not download, copy, redistribute, resell or publicly perform the audio or station content except as expressly permitted by law.',
+            'All music, any vocals and captions are made with AI. All vocals are synthetic; there are no live human hosts or live callers. We grant you a limited, personal, non-exclusive, non-transferable, revocable licence to listen to the station for personal, non-commercial use. You may not download, copy, redistribute, resell or publicly perform the audio or station content except as expressly permitted by law.',
           ),
           const LaunchLegalSection(
             'Your requests',
@@ -132,7 +133,9 @@ LaunchLegalContent launchLegalContent(
   }
 }
 
-/// Full-screen in-app legal reader (Privacy Policy / Terms of Use), English.
+/// Full-screen in-app legal reader (Privacy Policy / Terms of Use). The
+/// binding legal body stays English; its surrounding chrome is localized and
+/// the page says so.
 class LaunchLegalPage extends StatelessWidget {
   const LaunchLegalPage({
     super.key,
@@ -147,6 +150,7 @@ class LaunchLegalPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final content = launchLegalContent(document, supportEmail: supportEmail);
     final RadioPalette palette = RadioPalette.paper;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: _paperOverlayStyle,
       child: RadioSurfaceScope(
@@ -170,14 +174,14 @@ class LaunchLegalPage extends StatelessWidget {
                           LineIconButton(
                             key: LaunchKeys.legalBackButton,
                             icon: RadioGlyph.arrowLeft,
-                            label: 'Back',
+                            label: l10n.t('Back'),
                             onPressed: () => Navigator.of(context).maybePop(),
                             surface: RadioSurface.paper,
                           ),
                           const SizedBox(width: 4),
                           Expanded(
                             child: RadioEyebrow(
-                              'Midnight FM · Legal',
+                              l10n.t('Midnight FM · Legal'),
                               color: palette.muted,
                             ),
                           ),
@@ -196,7 +200,7 @@ class LaunchLegalPage extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: <Widget>[
                                 Text(
-                                  content.title,
+                                  l10n.t(content.title),
                                   key: LaunchKeys.legalPageTitle,
                                   style: RadioTypography.displayL.copyWith(
                                     color: palette.text,
@@ -205,7 +209,17 @@ class LaunchLegalPage extends StatelessWidget {
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
-                                  content.updated,
+                                  l10n.t(content.updated),
+                                  style: RadioTypography.caption.copyWith(
+                                    color: palette.muted,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  l10n.t(
+                                    'This legal document is currently available in English only.',
+                                  ),
+                                  key: LaunchKeys.legalLanguageNotice,
                                   style: RadioTypography.caption.copyWith(
                                     color: palette.muted,
                                   ),
@@ -213,49 +227,68 @@ class LaunchLegalPage extends StatelessWidget {
                                 const SizedBox(height: 18),
                                 Container(height: 1, color: palette.line),
                                 const SizedBox(height: 18),
-                                Text(
-                                  content.intro,
-                                  style: RadioTypography.body.copyWith(
-                                    color: palette.text.withValues(alpha: 0.9),
+                                Directionality(
+                                  textDirection: TextDirection.ltr,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        content.intro,
+                                        style: RadioTypography.body.copyWith(
+                                          color: palette.text.withValues(
+                                            alpha: 0.9,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 24),
+                                      for (
+                                        int i = 0;
+                                        i < content.sections.length;
+                                        i++
+                                      ) ...<Widget>[
+                                        Text(
+                                          content.sections[i].heading,
+                                          style: RadioTypography.titleS
+                                              .copyWith(
+                                                color: palette.text,
+                                                fontSize: 19,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                          content.sections[i].body,
+                                          key: i == 0
+                                              ? LaunchKeys.legalBody
+                                              : null,
+                                          style: RadioTypography.bodySmall
+                                              .copyWith(
+                                                color: palette.text.withValues(
+                                                  alpha: 0.84,
+                                                ),
+                                                height: 1.65,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 22),
+                                      ],
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(height: 24),
-                                for (
-                                  int i = 0;
-                                  i < content.sections.length;
-                                  i++
-                                ) ...<Widget>[
-                                  Text(
-                                    content.sections[i].heading,
-                                    style: RadioTypography.titleS.copyWith(
-                                      color: palette.text,
-                                      fontSize: 19,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    content.sections[i].body,
-                                    key: i == 0 ? LaunchKeys.legalBody : null,
-                                    style: RadioTypography.bodySmall.copyWith(
-                                      color: palette.text.withValues(
-                                        alpha: 0.84,
-                                      ),
-                                      height: 1.65,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 22),
-                                ],
                                 Container(height: 1, color: palette.line),
                                 const SizedBox(height: 16),
                                 Text(
-                                  'Midnight FM · AI-generated music · 18+ only',
+                                  l10n.t(
+                                    'Midnight FM · AI-generated music · 18+ only',
+                                  ),
                                   style: RadioTypography.caption.copyWith(
                                     color: palette.muted,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  'Contact: $supportEmail',
+                                  l10n.t('Contact: {email}', <String, Object?>{
+                                    'email': supportEmail,
+                                  }),
                                   style: RadioTypography.caption.copyWith(
                                     color: palette.muted,
                                   ),

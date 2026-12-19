@@ -11,6 +11,7 @@ import '../../core/launch/launch_flags.dart';
 import '../../core/launch/launch_links.dart';
 import '../../core/session/uuid_v4.dart';
 import '../../design_system/design_system.dart';
+import '../../i18n/app_localizations.dart';
 import 'launch_keys.dart';
 import 'launch_legal_page.dart';
 
@@ -97,6 +98,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     if (text.isEmpty || text.length > 300 || _submitting) return;
     FocusScope.of(context).unfocus();
     _stopPolling();
+    final AppLocalizations l10n = AppLocalizations.of(context);
     setState(() {
       _submitting = true;
       _error = null;
@@ -153,7 +155,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
           error.isNetwork || error.statusCode >= 500 || error.isUnauthorized;
       setState(() {
         _submitting = false;
-        _error = _requestErrorCopy(error);
+        _error = _requestErrorCopy(l10n, error);
         _errorRetryable = retryable;
       });
       if (!retryable) _idempotencyKey = null;
@@ -161,8 +163,9 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error =
-            "Couldn't reach the station. Check your connection and try again.";
+        _error = l10n.t(
+          "Couldn't reach the station. Check your connection and try again.",
+        );
         _errorRetryable = true;
       });
     }
@@ -171,6 +174,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
   Future<void> _requestSimilar(RequestTrack track) async {
     if (_submitting || _candidateBusy.contains(track.id)) return;
     FocusScope.of(context).unfocus();
+    final AppLocalizations l10n = AppLocalizations.of(context);
     setState(() {
       _candidateBusy.add(track.id);
       _candidateError = null;
@@ -217,20 +221,22 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
       if (!mounted) return;
       setState(() {
         _candidateBusy.remove(track.id);
-        _candidateError = _requestErrorCopy(error);
+        _candidateError = _requestErrorCopy(l10n, error);
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _candidateBusy.remove(track.id);
-        _candidateError =
-            "Couldn't reach the station. Check your connection and try again.";
+        _candidateError = l10n.t(
+          "Couldn't reach the station. Check your connection and try again.",
+        );
       });
     }
   }
 
   Future<void> _shareTrack(RequestTrack track) async {
     if (_sharing) return;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final BootstrapResolution? resolution = ref
         .read(launchBootstrapControllerProvider)
         .value;
@@ -250,13 +256,17 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
           .shareTrack(
             title: track.title,
             caption: track.caption,
+            message: l10n.t(
+              'Listen to {title} on Midnight FM',
+              <String, Object?>{'title': track.title},
+            ),
             url: url,
             sharePositionOrigin: origin,
           );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Couldn't open the share sheet.")),
+          SnackBar(content: Text(l10n.t("Couldn't open the share sheet."))),
         );
       }
     } finally {
@@ -264,32 +274,44 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     }
   }
 
-  String _requestErrorCopy(LaunchApiException error) {
+  String _requestErrorCopy(AppLocalizations l10n, LaunchApiException error) {
     if (error.isNetwork) {
-      return "Couldn't reach the station. Check your connection and try again.";
+      return l10n.t(
+        "Couldn't reach the station. Check your connection and try again.",
+      );
     }
     final String? code = error.code;
     if (code == 'CONTENT_FILTERED' ||
         code == 'INVALID_PROMPT' ||
         error.statusCode == 422) {
-      return 'That request was blocked by our content rules. Try different words.';
+      return l10n.t(
+        'That request was blocked by our content rules. Try different words.',
+      );
     }
     if (error.isRateLimited ||
         code == 'IP_RATE_LIMITED' ||
         code == 'TOKEN_TEXT_QUOTA_EXHAUSTED' ||
         code == 'SESSION_RATE_LIMITED') {
-      return 'This connection has reached its limit for today. Please try again tomorrow.';
+      return l10n.t(
+        'This connection has reached its limit for today. Please try again tomorrow.',
+      );
     }
     if (error.isFeatureDisabled || error.statusCode == 403) {
-      return "Requests aren't available right now. Please try again later.";
+      return l10n.t(
+        "Requests aren't available right now. Please try again later.",
+      );
     }
     if (error.isMaintenance || error.statusCode == 503) {
-      return 'The station is taking a short break. Please try again soon.';
+      return l10n.t(
+        'The station is taking a short break. Please try again soon.',
+      );
     }
     if (error.isUnauthorized) {
-      return 'Something went wrong on our side. Please try again.';
+      return l10n.t('Something went wrong on our side. Please try again.');
     }
-    return 'The station had trouble with that request. Please try again.';
+    return l10n.t(
+      'The station had trouble with that request. Please try again.',
+    );
   }
 
   void _startPolling(String requestId, GuestSession guest, LaunchApi api) {
@@ -351,6 +373,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
   @override
   Widget build(BuildContext context) {
     final RadioPalette palette = context.radioPalette;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final LaunchFlags flags = ref.watch(launchFlagsProvider);
     final bool enabled = flags.textSongRequestAvailable;
 
@@ -366,7 +389,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                'Request a song',
+                l10n.t('Request a song'),
                 style: RadioTypography.displayL.copyWith(
                   color: palette.text,
                   fontSize: 34,
@@ -375,7 +398,9 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
               ),
               const SizedBox(height: 10),
               Text(
-                "Tell us what you want to hear in the quiet hours. A feeling, a scene, a line — we'll find it a place on the air.",
+                l10n.t(
+                  "Tell us what you want to hear in the quiet hours. A feeling, a scene, a line — we'll find it a place on the air.",
+                ),
                 style: RadioTypography.body.copyWith(
                   color: palette.text.withValues(alpha: 0.82),
                   height: 1.6,
@@ -383,34 +408,46 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
               ),
               const SizedBox(height: 22),
               if (!enabled)
-                _buildDisabledNotice(palette)
+                _buildDisabledNotice(palette, l10n)
               else ...<Widget>[
-                _buildInput(palette),
+                Text(
+                  l10n.t(
+                    "Your request may shape the public broadcast. Please don't include personal details.",
+                  ),
+                  key: LaunchKeys.requestBroadcastNotice,
+                  style: RadioTypography.caption.copyWith(
+                    color: palette.text.withValues(alpha: 0.78),
+                    fontSize: 12.5,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _buildInput(palette, l10n),
                 const SizedBox(height: 14),
-                _buildIdeas(palette),
+                _buildIdeas(palette, l10n),
                 const SizedBox(height: 18),
                 PrimaryPillButton(
                   key: LaunchKeys.requestSubmitButton,
-                  label: 'Send request',
-                  loadingLabel: 'Sending request…',
+                  label: l10n.t('Send request'),
+                  loadingLabel: l10n.t('Sending request…'),
                   isLoading: _submitting,
                   tone: PrimaryPillButtonTone.pine,
                   onPressed: _canSubmit ? _submit : null,
                 ),
                 if (_error != null) ...<Widget>[
                   const SizedBox(height: 16),
-                  _buildError(palette),
+                  _buildError(palette, l10n),
                 ],
                 if (_result != null) ...<Widget>[
                   const SizedBox(height: 20),
-                  _buildResult(palette, _result!),
+                  _buildResult(palette, l10n, _result!),
                 ],
               ],
               const SizedBox(height: 26),
               Container(height: 1, color: palette.line),
               const SizedBox(height: 10),
               Text(
-                'AI-generated music',
+                l10n.t('AI-generated music'),
                 style: RadioTypography.caption.copyWith(
                   color: palette.muted,
                   fontSize: 12,
@@ -422,7 +459,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
                   children: <Widget>[
                     _RequestLegalLink(
                       key: LaunchKeys.requestPrivacyLink,
-                      label: 'Privacy Policy',
+                      label: l10n.t('Privacy Policy'),
                       palette: palette,
                       onTap: () =>
                           widget.onOpenLegal!(LaunchLegalDocument.privacy),
@@ -437,7 +474,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
                       ),
                     ),
                     _RequestLegalLink(
-                      label: 'Terms of Use',
+                      label: l10n.t('Terms of Use'),
                       palette: palette,
                       onTap: () =>
                           widget.onOpenLegal!(LaunchLegalDocument.terms),
@@ -452,7 +489,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     );
   }
 
-  Widget _buildInput(RadioPalette palette) {
+  Widget _buildInput(RadioPalette palette, AppLocalizations l10n) {
     return Container(
       decoration: BoxDecoration(
         color: palette.raised.withValues(alpha: 0.86),
@@ -473,7 +510,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
         style: RadioTypography.body.copyWith(color: palette.text),
         cursorColor: palette.signal,
         decoration: InputDecoration(
-          hintText: 'A slow song for a rainy drive home…',
+          hintText: l10n.t('A slow song for a rainy drive home…'),
           hintStyle: RadioTypography.body.copyWith(
             color: palette.muted.withValues(alpha: 0.72),
           ),
@@ -483,7 +520,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     );
   }
 
-  Widget _buildIdeas(RadioPalette palette) {
+  Widget _buildIdeas(RadioPalette palette, AppLocalizations l10n) {
     return Wrap(
       spacing: 18,
       runSpacing: 0,
@@ -491,14 +528,14 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
         for (int i = 0; i < _promptIdeas.length; i++)
           _IdeaChip(
             key: LaunchKeys.requestExample(i),
-            label: _promptIdeas[i].label,
+            label: l10n.t(_promptIdeas[i].label),
             palette: palette,
             onTap: _submitting
                 ? null
                 : () {
-                    _prompt.text = _promptIdeas[i].prompt;
+                    _prompt.text = l10n.t(_promptIdeas[i].prompt);
                     _prompt.selection = TextSelection.collapsed(
-                      offset: _promptIdeas[i].prompt.length,
+                      offset: _prompt.text.length,
                     );
                   },
           ),
@@ -506,7 +543,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     );
   }
 
-  Widget _buildError(RadioPalette palette) {
+  Widget _buildError(RadioPalette palette, AppLocalizations l10n) {
     return Container(
       key: LaunchKeys.requestError,
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
@@ -527,7 +564,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Request not sent',
+                  l10n.t('Request not sent'),
                   style: RadioTypography.caption.copyWith(
                     color: palette.danger,
                     fontWeight: FontWeight.w500,
@@ -556,7 +593,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
                 tapTargetSize: MaterialTapTargetSize.padded,
               ),
               child: Text(
-                'Try again',
+                l10n.t('Try again'),
                 style: RadioTypography.caption.copyWith(
                   color: palette.signalInk,
                   fontWeight: FontWeight.w500,
@@ -571,13 +608,13 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     );
   }
 
-  Widget _buildDisabledNotice(RadioPalette palette) {
+  Widget _buildDisabledNotice(RadioPalette palette, AppLocalizations l10n) {
     return Column(
       key: LaunchKeys.requestDisabledNotice,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          "Requests aren't available right now.",
+          l10n.t("Requests aren't available right now."),
           style: RadioTypography.titleM.copyWith(
             color: palette.text,
             fontSize: 24,
@@ -585,7 +622,9 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
         ),
         const SizedBox(height: 8),
         Text(
-          'Keep listening — the station is still on air. Check back a little later.',
+          l10n.t(
+            'Keep listening — the station is still on air. Check back a little later.',
+          ),
           style: RadioTypography.bodySmall.copyWith(
             color: palette.text.withValues(alpha: 0.82),
             height: 1.6,
@@ -595,7 +634,11 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     );
   }
 
-  Widget _buildResult(RadioPalette palette, SongRequestResult result) {
+  Widget _buildResult(
+    RadioPalette palette,
+    AppLocalizations l10n,
+    SongRequestResult result,
+  ) {
     final bool isMatch = result.outcome == SongRequestOutcome.libraryMatch;
     final bool isQueued = result.outcome == SongRequestOutcome.queued;
     final bool isNoMatch = result.outcome == SongRequestOutcome.noMatch;
@@ -609,7 +652,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            _resultHeadline(result),
+            _resultHeadline(l10n, result),
             key: LaunchKeys.requestResultOutcome,
             style: RadioTypography.titleM.copyWith(
               color: palette.text,
@@ -618,11 +661,13 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
             ),
           ),
           const SizedBox(height: 10),
-          if (isMatch) ..._matchDetails(palette, result),
-          if (isQueued) ..._queuedDetails(palette, result),
+          if (isMatch) ..._matchDetails(palette, l10n, result),
+          if (isQueued) ..._queuedDetails(palette, l10n, result),
           if (isNoMatch) ...<Widget>[
             Text(
-              'Try a mood, a genre, or an instrument — or rephrase it.',
+              l10n.t(
+                'Try a mood, a genre, or an instrument — or rephrase it.',
+              ),
               style: RadioTypography.bodySmall.copyWith(
                 color: palette.text.withValues(alpha: 0.82),
                 height: 1.6,
@@ -631,7 +676,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
             if (result.similarTracks.isNotEmpty) ...<Widget>[
               const SizedBox(height: 18),
               Text(
-                'Closest on the shelf',
+                l10n.t('Closest on the shelf'),
                 style: RadioTypography.caption.copyWith(
                   color: palette.muted,
                   fontSize: 12,
@@ -639,7 +684,9 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
               ),
               const SizedBox(height: 4),
               Text(
-                'These real tracks are near your idea. Request one directly.',
+                l10n.t(
+                  'These real tracks are near your idea. Request one directly.',
+                ),
                 style: RadioTypography.bodySmall.copyWith(
                   color: palette.text.withValues(alpha: 0.82),
                   height: 1.6,
@@ -647,7 +694,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
               ),
               const SizedBox(height: 8),
               for (final RequestTrack candidate in result.similarTracks)
-                _buildSimilarCard(palette, candidate),
+                _buildSimilarCard(palette, l10n, candidate),
             ],
             if (_candidateError != null) ...<Widget>[
               const SizedBox(height: 10),
@@ -665,7 +712,10 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
             const SizedBox(height: 14),
             Semantics(
               button: true,
-              label: 'Share ${result.track!.title}',
+              label: l10n.t(
+                'Share {title}',
+                <String, Object?>{'title': result.track!.title},
+              ),
               child: ExcludeSemantics(
                 child: TextButton(
                   key: LaunchKeys.requestResultShareButton,
@@ -679,7 +729,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
                     alignment: Alignment.centerLeft,
                   ),
                   child: Text(
-                    'Share this track',
+                    l10n.t('Share this track'),
                     style: RadioTypography.caption.copyWith(
                       color: palette.signalInk,
                       fontSize: 12.5,
@@ -696,7 +746,11 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     );
   }
 
-  Widget _buildSimilarCard(RadioPalette palette, RequestTrack track) {
+  Widget _buildSimilarCard(
+    RadioPalette palette,
+    AppLocalizations l10n,
+    RequestTrack track,
+  ) {
     final bool busy = _candidateBusy.contains(track.id);
     return Container(
       key: LaunchKeys.requestSimilarTrack(track.id),
@@ -741,7 +795,10 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
           Semantics(
             button: true,
             enabled: !busy && !_submitting,
-            label: 'Request ${track.title}',
+            label: l10n.t(
+              'Request {title}',
+              <String, Object?>{'title': track.title},
+            ),
             child: ExcludeSemantics(
               child: TextButton(
                 key: LaunchKeys.requestSimilarButton(track.id),
@@ -754,7 +811,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
                   minimumSize: const Size(44, 44),
                 ),
                 child: Text(
-                  busy ? 'Requesting…' : 'Request',
+                  busy ? l10n.t('Requesting…') : l10n.t('Request'),
                   style: RadioTypography.caption.copyWith(
                     color: palette.signalInk,
                     fontSize: 12.5,
@@ -769,11 +826,15 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     );
   }
 
-  List<Widget> _matchDetails(RadioPalette palette, SongRequestResult result) {
+  List<Widget> _matchDetails(
+    RadioPalette palette,
+    AppLocalizations l10n,
+    SongRequestResult result,
+  ) {
     return <Widget>[
       if (result.degraded) ...<Widget>[
         Text(
-          _degradedReasonCopy(result.disabledReason),
+          _degradedReasonCopy(l10n, result.disabledReason),
           key: LaunchKeys.requestResultReason,
           style: RadioTypography.bodySmall.copyWith(
             color: palette.text.withValues(alpha: 0.84),
@@ -808,7 +869,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
         const SizedBox(height: 12),
       ],
       Text(
-        _timingCopy(result),
+        _timingCopy(l10n, result),
         key: LaunchKeys.requestResultEta,
         style: RadioTypography.caption.copyWith(
           color: palette.text.withValues(alpha: 0.82),
@@ -819,15 +880,19 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     ];
   }
 
-  List<Widget> _queuedDetails(RadioPalette palette, SongRequestResult result) {
+  List<Widget> _queuedDetails(
+    RadioPalette palette,
+    AppLocalizations l10n,
+    SongRequestResult result,
+  ) {
     final String status = (result.request?.status ?? '').toLowerCase();
     final bool scheduled = status == 'scheduled' || status == 'completed';
     final bool failed = status == 'failed';
     final String body = failed
-        ? "That one didn't come together. Try another idea."
+        ? l10n.t("That one didn't come together. Try another idea.")
         : scheduled
-        ? "It's ready — here's where it lands in the show."
-        : "We'll add it to the show as soon as it's ready.";
+        ? l10n.t("It's ready — here's where it lands in the show.")
+        : l10n.t("We'll add it to the show as soon as it's ready.");
     return <Widget>[
       Text(
         body,
@@ -854,7 +919,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
           Text(
-            _requestStatusLabel(result),
+            _requestStatusLabel(l10n, result),
             key: LaunchKeys.requestResultStatus,
             style: RadioTypography.caption.copyWith(
               color: palette.muted,
@@ -863,7 +928,9 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
           ),
           if (!failed)
             Text(
-              scheduled ? _timingCopy(result) : _queueSummary(result),
+              scheduled
+                  ? _timingCopy(l10n, result)
+                  : _queueSummary(l10n, result),
               key: LaunchKeys.requestResultEta,
               style: RadioTypography.caption.copyWith(
                 color: palette.text.withValues(alpha: 0.82),
@@ -885,7 +952,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
             ),
             const SizedBox(width: 8),
             Text(
-              'Updating automatically',
+              l10n.t('Updating automatically'),
               style: RadioTypography.caption.copyWith(
                 color: palette.muted,
                 fontSize: 11.5,
@@ -897,99 +964,140 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     ];
   }
 
-  String _resultHeadline(SongRequestResult result) {
+  String _resultHeadline(AppLocalizations l10n, SongRequestResult result) {
     final String status = (result.request?.status ?? '').toLowerCase();
     switch (result.outcome) {
       case SongRequestOutcome.libraryMatch:
-        if (result.degraded) return 'A library pick for now.';
+        if (result.degraded) return l10n.t('A library pick for now.');
         return result.effectiveQueuePosition == 1
-            ? "You're next."
-            : "You're in line.";
+            ? l10n.t("You're next.")
+            : l10n.t("You're in line.");
       case SongRequestOutcome.queued:
         if (status == 'scheduled' || status == 'completed') {
-          return 'Your song is on the way.';
+          return l10n.t('Your song is on the way.');
         }
-        return 'Your song is in the studio.';
+        return l10n.t('Your song is in the studio.');
       case SongRequestOutcome.noMatch:
-        return 'No match for that one yet.';
+        return l10n.t('No match for that one yet.');
     }
   }
 
-  String _timingCopy(SongRequestResult result) {
+  String _timingCopy(AppLocalizations l10n, SongRequestResult result) {
     final int? position = result.effectiveQueuePosition;
     final int? eta = result.effectiveEtaSeconds;
     if (position == 1) {
       return eta == null
-          ? 'Plays right after this song.'
-          : 'Plays right after this song — about ${_humanEta(eta)}.';
+          ? l10n.t('Plays right after this song.')
+          : l10n.t(
+              'Plays right after this song — about {eta}.',
+              <String, Object?>{'eta': _humanEta(l10n, eta)},
+            );
     }
     if (position != null && position > 1) {
       return eta == null
-          ? '#$position in line.'
-          : '#$position in line · about ${_humanEta(eta)}.';
+          ? l10n.t(
+              '#{position} in line.',
+              <String, Object?>{'position': position},
+            )
+          : l10n.t(
+              '#{position} in line · about {eta}.',
+              <String, Object?>{
+                'position': position,
+                'eta': _humanEta(l10n, eta),
+              },
+            );
     }
-    if (eta != null) return 'About ${_humanEta(eta)} from now.';
-    return 'Later in the show.';
+    if (eta != null) {
+      return l10n.t(
+        'About {eta} from now.',
+        <String, Object?>{'eta': _humanEta(l10n, eta)},
+      );
+    }
+    return l10n.t('Later in the show.');
   }
 
-  String _queueSummary(SongRequestResult result) {
+  String _queueSummary(AppLocalizations l10n, SongRequestResult result) {
     final int? position = result.effectiveQueuePosition;
     final int? eta = result.effectiveEtaSeconds;
     final List<String> parts = <String>[
       if (position != null)
-        position == 1 ? 'Next in line' : '#$position in line',
-      if (eta != null) 'about ${_humanEta(eta)}',
+        position == 1
+            ? l10n.t('Next in line')
+            : l10n.t(
+                '#{position} in line',
+                <String, Object?>{'position': position},
+              ),
+      if (eta != null)
+        l10n.t(
+          'about {eta}',
+          <String, Object?>{'eta': _humanEta(l10n, eta)},
+        ),
     ];
-    return parts.isEmpty ? 'Later in the show' : parts.join(' · ');
+    return parts.isEmpty ? l10n.t('Later in the show') : parts.join(' · ');
   }
 
-  String _humanEta(int seconds) {
+  String _humanEta(AppLocalizations l10n, int seconds) {
     if (seconds < 60) {
-      return '$seconds second${seconds == 1 ? '' : 's'}';
+      return seconds == 1
+          ? l10n.t('{seconds} second', <String, Object?>{'seconds': seconds})
+          : l10n.t('{seconds} seconds', <String, Object?>{'seconds': seconds});
     }
     if (seconds < 3600) {
       final int minutes = (seconds / 60).round().clamp(1, 59);
-      return '$minutes min';
+      return l10n.t('{minutes} min', <String, Object?>{'minutes': minutes});
     }
     final int hours = seconds ~/ 3600;
     final int minutes = ((seconds % 3600) / 60).round();
-    return minutes == 0 ? '$hours hr' : '$hours hr $minutes min';
+    return minutes == 0
+        ? l10n.t('{hours} hr', <String, Object?>{'hours': hours})
+        : l10n.t(
+            '{hours} hr {minutes} min',
+            <String, Object?>{'hours': hours, 'minutes': minutes},
+          );
   }
 
-  String _requestStatusLabel(SongRequestResult result) {
+  String _requestStatusLabel(AppLocalizations l10n, SongRequestResult result) {
     final String status = (result.request?.status ?? '').toLowerCase();
     switch (status) {
       case 'queued':
-        return 'In the studio';
+        return l10n.t('In the studio');
       case 'generating':
-        return 'Being made';
+        return l10n.t('Being made');
       case 'scheduled':
       case 'completed':
-        return 'On the way';
+        return l10n.t('On the way');
       case 'failed':
-        return "Couldn't be made";
+        return l10n.t("Couldn't be made");
       default:
-        return 'In the studio';
+        return l10n.t('In the studio');
     }
   }
 
-  String _degradedReasonCopy(String? code) {
+  String _degradedReasonCopy(AppLocalizations l10n, String? code) {
     switch (code) {
       case 'TOKEN_QUOTA_EXHAUSTED':
       case 'TOKEN_TEXT_QUOTA_EXHAUSTED':
       case 'GLOBAL_QUOTA_EXHAUSTED':
-        return "You've reached today's limit for new songs, so we've queued a library pick instead.";
+        return l10n.t(
+          "You've reached today's limit for new songs, so we've queued a library pick instead.",
+        );
       case 'ACTIVE_GENERATION_EXISTS':
-        return "You already have a song in the studio. Here's a library pick in the meantime.";
+        return l10n.t(
+          "You already have a song in the studio. Here's a library pick in the meantime.",
+        );
       case 'QUEUE_FULL':
-        return "The studio is busy right now, so we've queued a library pick instead.";
+        return l10n.t(
+          "The studio is busy right now, so we've queued a library pick instead.",
+        );
       case 'LIVE_GENERATION_DISABLED':
       case 'KILL_SWITCH_FORCE_LIBRARY_ONLY':
       case 'KILL_SWITCH_STOP_ALL_AI_GENERATION':
       case 'WORKER_OFFLINE':
       case 'FEATURE_DISABLED':
       default:
-        return "New songs aren't being made right now, so we picked the closest match from the library.";
+        return l10n.t(
+          "New songs aren't being made right now, so we picked the closest match from the library.",
+        );
     }
   }
 }
@@ -1008,10 +1116,14 @@ class _IdeaChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return Semantics(
       button: true,
       enabled: onTap != null,
-      label: 'Try idea: $label',
+      label: l10n.t(
+        'Try idea: {label}',
+        <String, Object?>{'label': label},
+      ),
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,

@@ -6,7 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/launch/launch_bootstrap.dart';
 import '../../core/launch/launch_links.dart';
 import '../../design_system/design_system.dart';
+import '../../i18n/app_localizations.dart';
+import '../../i18n/locale_controller.dart';
 import 'launch_keys.dart';
+import 'launch_language_sheet.dart';
 
 enum LaunchSettingsAction { privacy, terms }
 
@@ -40,6 +43,16 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
   @override
   Widget build(BuildContext context) {
     final RadioPalette palette = context.radioPalette;
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final Locale currentLocale = ref.watch(
+      appLocaleControllerProvider.select((AppLocaleState state) => state.locale),
+    );
+    final String languageName = appLanguageOptions
+        .firstWhere(
+          (AppLanguageOption option) => option.locale == currentLocale,
+          orElse: () => appLanguageOptions.first,
+        )
+        .nativeName;
     final BootstrapResolution? resolution = ref
         .watch(launchBootstrapControllerProvider)
         .value;
@@ -78,7 +91,7 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      'Settings',
+                      l10n.t('Settings'),
                       style: RadioTypography.titleM.copyWith(
                         color: palette.text,
                         fontSize: 26,
@@ -88,14 +101,16 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
                   LineIconButton(
                     key: LaunchKeys.settingsCloseButton,
                     icon: RadioGlyph.close,
-                    label: 'Close settings',
+                    label: l10n.t('Close settings'),
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
                 ],
               ),
               const SizedBox(height: 18),
               Text(
-                'Every song you hear is created with artificial intelligence. It may surprise you or be inaccurate — enjoy it as entertainment.',
+                l10n.t(
+                  'Every song you hear is created with artificial intelligence. It may surprise you or be inaccurate — enjoy it as entertainment.',
+                ),
                 key: LaunchKeys.settingsAiDisclosure,
                 style: RadioTypography.body.copyWith(
                   color: palette.text.withValues(alpha: 0.84),
@@ -104,23 +119,33 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
               ),
               const SizedBox(height: 26),
               Container(height: 1, color: palette.line.withValues(alpha: 0.7)),
+              _SettingsLanguageRow(
+                key: LaunchKeys.settingsLanguageRow,
+                label: l10n.t('Language'),
+                languageName: languageName,
+                palette: palette,
+                onTap: () => showLaunchLanguageSheet(context),
+              ),
               _SettingsLinkRow(
                 key: LaunchKeys.settingsPrivacyLink,
-                label: 'Privacy Policy',
+                label: l10n.t('Privacy Policy'),
                 palette: palette,
                 onTap: () =>
                     Navigator.of(context).pop(LaunchSettingsAction.privacy),
               ),
               _SettingsLinkRow(
                 key: LaunchKeys.settingsTermsLink,
-                label: 'Terms of Use',
+                label: l10n.t('Terms of Use'),
                 palette: palette,
                 onTap: () =>
                     Navigator.of(context).pop(LaunchSettingsAction.terms),
               ),
               Semantics(
                 button: true,
-                label: 'Email support at $supportEmail',
+                label: l10n.t(
+                  'Email support at {email}',
+                  <String, Object?>{'email': supportEmail},
+                ),
                 child: ExcludeSemantics(
                   child: Material(
                     type: MaterialType.transparency,
@@ -146,7 +171,7 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: <Widget>[
                             Text(
-                              'Support',
+                              l10n.t('Support'),
                               style: RadioTypography.caption.copyWith(
                                 color: palette.muted,
                                 fontSize: 11.5,
@@ -171,7 +196,10 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
               ),
               const SizedBox(height: 24),
               Text(
-                'Version $launchAppVersion (1)',
+                l10n.t(
+                  'Version {version} (1)',
+                  <String, Object?>{'version': launchAppVersion},
+                ),
                 key: LaunchKeys.settingsAppVersion,
                 style: RadioTypography.caption.copyWith(
                   color: palette.muted,
@@ -225,6 +253,79 @@ class _SettingsLinkRow extends StatelessWidget {
                       style: RadioTypography.body.copyWith(color: palette.text),
                     ),
                   ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: palette.muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsLanguageRow extends StatelessWidget {
+  const _SettingsLanguageRow({
+    super.key,
+    required this.label,
+    required this.languageName,
+    required this.palette,
+    required this.onTap,
+  });
+
+  final String label;
+  final String languageName;
+  final RadioPalette palette;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    return Semantics(
+      button: true,
+      label: l10n.t('Language: {language}', <String, Object?>{
+        'language': languageName,
+      }),
+      child: ExcludeSemantics(
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 52),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(
+                    color: palette.line.withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.translate_rounded,
+                    size: 18,
+                    color: palette.muted,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: RadioTypography.body.copyWith(color: palette.text),
+                    ),
+                  ),
+                  Text(
+                    languageName,
+                    style: RadioTypography.caption.copyWith(
+                      color: palette.muted,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
                   Icon(
                     Icons.chevron_right_rounded,
                     size: 20,

@@ -1,5 +1,7 @@
 /* Launch API client: origin-aware fetch, ProblemDetails, library, request, report. */
 
+import { sourceTranslate, type Translate } from './i18nCore';
+
 export interface ProblemDetails {
   type?: string;
   title?: string;
@@ -556,18 +558,18 @@ const ERROR_COPY: Record<string, string> = {
   INVALID_RESPONSE: 'The station sent something unexpected. Please try again.',
 };
 
-export function friendlyErrorCopy(error: unknown): string {
+export function friendlyErrorCopy(error: unknown, t: Translate = sourceTranslate): string {
   if (error instanceof ApiError) {
-    if (error.code && ERROR_COPY[error.code]) return ERROR_COPY[error.code];
-    if (error.kind === 'timeout') return 'The station is taking too long to answer. Please try again.';
-    if (error.kind === 'network') return "We couldn't reach the station. Check your connection and try again.";
-    if (error.status === 429) return 'Too many requests right now. Please wait a moment and try again.';
-    if (error.status === 403) return "That isn't available right now. Please try again later.";
-    if (error.status === 503) return 'The station is taking a short break. Please try again in a moment.';
-    if (error.status === 404) return "We couldn't find that. Please try again.";
-    return 'Something went wrong. Please try again.';
+    if (error.code && ERROR_COPY[error.code]) return t(ERROR_COPY[error.code]);
+    if (error.kind === 'timeout') return t('The station is taking too long to answer. Please try again.');
+    if (error.kind === 'network') return t("We couldn't reach the station. Check your connection and try again.");
+    if (error.status === 429) return t('Too many requests right now. Please wait a moment and try again.');
+    if (error.status === 403) return t("That isn't available right now. Please try again later.");
+    if (error.status === 503) return t('The station is taking a short break. Please try again in a moment.');
+    if (error.status === 404) return t("We couldn't find that. Please try again.");
+    return t('Something went wrong. Please try again.');
   }
-  return 'Something went wrong. Please try again.';
+  return t('Something went wrong. Please try again.');
 }
 
 const CONFIG_RELEVANT_CODES = new Set([

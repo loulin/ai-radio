@@ -11,10 +11,10 @@ export function formatDuration(seconds: number | null | undefined): string {
   return formatTime(seconds);
 }
 
-export function formatDate(timestamp: number | null): string {
+export function formatDate(timestamp: number | null, locale = 'en'): string {
   if (timestamp === null) return '—';
   try {
-    return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(timestamp));
+    return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(timestamp));
   } catch {
     return new Date(timestamp).toISOString();
   }

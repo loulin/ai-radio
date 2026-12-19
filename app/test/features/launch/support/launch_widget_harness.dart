@@ -310,12 +310,14 @@ class SharedTrackCall {
     required this.title,
     required this.caption,
     required this.url,
+    this.message,
     this.sharePositionOrigin,
   });
 
   final String title;
   final String caption;
   final Uri url;
+  final String? message;
   final Rect? sharePositionOrigin;
 }
 
@@ -327,6 +329,7 @@ class RecordingShareService implements TrackShareService {
     required String title,
     required String caption,
     required Uri url,
+    String? message,
     Rect? sharePositionOrigin,
   }) async {
     calls.add(
@@ -334,6 +337,7 @@ class RecordingShareService implements TrackShareService {
         title: title,
         caption: caption,
         url: url,
+        message: message,
         sharePositionOrigin: sharePositionOrigin,
       ),
     );

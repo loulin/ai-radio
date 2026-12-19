@@ -11,6 +11,7 @@ import {
   type SongRequestResponse,
 } from './api';
 import { formatDuration } from './format';
+import { interpolateNodes, useI18n, type Translate } from './i18n';
 import { cleanLibraryCaption, humanizeVoiceLabel } from './libraryPresentation';
 import type { LocalLibraryApi, StoredTrack } from './localLibrary';
 import type { ReportTarget } from './ReportDialog';
@@ -35,7 +36,7 @@ interface RowTrack {
 
 type RequestFeedback =
   | { state: 'done'; response: SongRequestResponse }
-  | { state: 'error'; message: string };
+  | { state: 'error'; cause: unknown };
 
 interface LibraryDrawerProps {
   apiOrigin: string;
@@ -76,9 +77,11 @@ function TrackRow({
   onReport,
   onCloseMenu,
 }: TrackRowProps) {
+  const { t } = useI18n();
   const caption = cleanLibraryCaption(item.caption);
-  const voice = humanizeVoiceLabel(item.vocal_style);
-  const presentation = feedback?.state === 'done' ? describeRequestOutcome(feedback.response) : null;
+  const voice = humanizeVoiceLabel(item.vocal_style, t);
+  const presentation = feedback?.state === 'done' ? describeRequestOutcome(feedback.response, t) : null;
+  const moreLabel = t('More actions for {title}', { title: item.title });
   return (
     <li className="launch-library-item" data-testid={`${testIdPrefix}-item`} data-track-id={item.id}>
       <span className="launch-library-item__no" aria-hidden="true">
@@ -98,7 +101,7 @@ function TrackRow({
         </div>
         {feedback?.state === 'error' && (
           <p className="launch-library-item__feedback launch-library-item__feedback--error" role="alert" data-testid={`${testIdPrefix}-request-error-${item.id}`}>
-            {feedback.message}
+            {friendlyErrorCopy(feedback.cause, t)}
           </p>
         )}
         {presentation && feedback?.state === 'done' && (
@@ -128,13 +131,13 @@ function TrackRow({
           data-testid={`${testIdPrefix}-request-${item.id}`}
         >
           {busy && <LoaderCircle className="launch-spin" size={12} aria-hidden="true" />}
-          {busy ? 'Requesting…' : 'Request'}
+          {busy ? t('Requesting…') : t('Request')}
         </button>
         <button
           type="button"
           className={`launch-library-item__icon${liked ? ' is-liked' : ''}`}
           onClick={() => onToggleFavourite(item)}
-          aria-label={`Like ${item.title}`}
+          aria-label={t('Like {title}', { title: item.title })}
           aria-pressed={liked}
           data-testid={`${testIdPrefix}-like-${item.id}`}
         >
@@ -146,7 +149,7 @@ function TrackRow({
               type="button"
               className="launch-library-item__icon"
               onClick={onToggleMenu}
-              aria-label={`More actions for ${item.title}`}
+              aria-label={moreLabel}
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               data-testid={`${testIdPrefix}-more-${item.id}`}
@@ -154,7 +157,7 @@ function TrackRow({
               <MoreHorizontal size={17} strokeWidth={1.5} aria-hidden="true" />
             </button>
             {menuOpen && (
-              <div className="launch-library-item__menu" role="menu" aria-label={`More actions for ${item.title}`}>
+              <div className="launch-library-item__menu" role="menu" aria-label={moreLabel}>
                 <button
                   type="button"
                   role="menuitem"
@@ -163,7 +166,7 @@ function TrackRow({
                   data-testid={`${testIdPrefix}-report-${item.id}`}
                 >
                   <Flag size={13} strokeWidth={1.4} aria-hidden="true" />
-                  <span>Report</span>
+                  <span>{t('Report')}</span>
                 </button>
               </div>
             )}
@@ -174,11 +177,16 @@ function TrackRow({
   );
 }
 
-function countLabel(loaded: number, total: number, query: string): string {
-  const noun = total === 1 ? 'song' : 'songs';
+function countLabel(loaded: number, total: number, query: string, t: Translate): string {
+  if (!query) {
+    return total === 1
+      ? t('{count} song', { count: total })
+      : t('{count} songs', { count: total });
+  }
   const shown = loaded < total ? `${loaded} of ${total}` : String(total);
-  if (!query) return `${total} ${noun}`;
-  return `${shown} ${total === 1 ? 'song' : 'songs'} for “${query}”`;
+  return total === 1
+    ? t('{shown} song for “{query}”', { shown, query })
+    : t('{shown} songs for “{query}”', { shown, query });
 }
 
 export function LibraryDrawer({
@@ -190,13 +198,14 @@ export function LibraryDrawer({
   onReport,
   onApiError,
 }: LibraryDrawerProps) {
+  const { t } = useI18n();
   const [activeTab, setActiveTab] = useState<LibraryTab>('browse');
   const [query, setQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [items, setItems] = useState<LibraryItem[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [busyIds, setBusyIds] = useState<string[]>([]);
@@ -221,7 +230,7 @@ export function LibraryDrawer({
       setLoaded(true);
     } catch (cause) {
       if (!aliveRef.current || requestIdRef.current !== requestId) return;
-      setError(friendlyErrorCopy(cause));
+      setError(cause);
       if (shouldRefreshFlagsFor(cause)) onApiErrorRef.current?.();
       if (!append) {
         setItems([]);
@@ -301,7 +310,7 @@ export function LibraryDrawer({
     } catch (cause) {
       if (!aliveRef.current) return;
       if (shouldRefreshFlagsFor(cause)) onApiErrorRef.current?.();
-      setFeedback((previous) => ({ ...previous, [item.id]: { state: 'error', message: friendlyErrorCopy(cause) } }));
+      setFeedback((previous) => ({ ...previous, [item.id]: { state: 'error', cause } }));
     } finally {
       busyRef.current.delete(item.id);
       if (aliveRef.current) setBusyIds(Array.from(busyRef.current));
@@ -352,7 +361,7 @@ export function LibraryDrawer({
   const renderStoredList = (stored: StoredTrack[], prefix: 'liked' | 'recent') => (
     <ul
       className="launch-library-list"
-      aria-label={prefix === 'liked' ? 'Liked tracks on this device' : 'Recently played on this device'}
+      aria-label={prefix === 'liked' ? t('Liked tracks on this device') : t('Recently played on this device')}
       data-testid={`${prefix}-list`}
     >
       {stored.map((item) => renderRow(item, prefix))}
@@ -363,17 +372,17 @@ export function LibraryDrawer({
     <NightDrawer onClose={onClose} labelledBy="library-drawer-title">
       <div className="night-drawer__top">
         <div className="night-drawer__top-left" />
-        <button type="button" className="drawer-close" onClick={onClose} aria-label="Close library drawer">
-          Close <X size={15} strokeWidth={1.4} aria-hidden="true" />
+        <button type="button" className="drawer-close" onClick={onClose} aria-label={t('Close library drawer')}>
+          {t('Close')} <X size={15} strokeWidth={1.4} aria-hidden="true" />
         </button>
       </div>
       <div className="night-drawer__scroll" data-testid="library-drawer">
         <header className="drawer-heading">
-          <h2 id="library-drawer-title" className="drawer-title">The library</h2>
-          <p className="drawer-intro launch-library-intro">Every song here is made with AI. Likes and recent plays stay on this device.</p>
+          <h2 id="library-drawer-title" className="drawer-title">{t('The library')}</h2>
+          <p className="drawer-intro launch-library-intro">{t('Every song here is made with AI. Likes and recent plays stay on this device.')}</p>
         </header>
 
-        <div className="launch-library-tabs" role="tablist" aria-label="Library views">
+        <div className="launch-library-tabs" role="tablist" aria-label={t('Library views')}>
           {TABS.map((tab, index) => (
             <button
               key={tab}
@@ -388,7 +397,7 @@ export function LibraryDrawer({
               onKeyDown={(event) => onTabKeyDown(event, index)}
               data-testid={`library-tab-${tab}`}
             >
-              {TAB_LABELS[tab]}
+              {t(TAB_LABELS[tab])}
               {tab === 'liked' && <span className="launch-library-tab__count">{localLibrary.favourites.length}</span>}
               {tab === 'recent' && <span className="launch-library-tab__count">{localLibrary.recent.length}</span>}
             </button>
@@ -398,7 +407,7 @@ export function LibraryDrawer({
         {activeTab === 'browse' && (
           <section role="tabpanel" id="library-panel-browse" aria-labelledby="library-tab-browse" tabIndex={0} data-testid="browse-panel">
             <form className="launch-library-search" role="search" onSubmit={handleSearch}>
-              <label htmlFor="library-search" className="sr-only">Search the library</label>
+              <label htmlFor="library-search" className="sr-only">{t('Search the library')}</label>
               <span className="launch-library-search__icon" aria-hidden="true"><Search size={15} strokeWidth={1.5} /></span>
               <input
                 id="library-search"
@@ -406,47 +415,55 @@ export function LibraryDrawer({
                 className="launch-library-search__input"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search titles, moods, or words…"
+                placeholder={t('Search titles, moods, or words…')}
                 data-testid="library-search"
                 autoComplete="off"
               />
-              <button type="submit" className="launch-library-search__submit" aria-label="Search library">Search</button>
+              <button type="submit" className="launch-library-search__submit" aria-label={t('Search library')}>{t('Search')}</button>
             </form>
 
             <div className="launch-library-count" aria-live="polite" data-testid="library-count">
               {loading && items.length === 0
-                ? 'Searching…'
-                : loaded && !error
-                  ? countLabel(items.length, total, appliedQuery)
+                ? t('Searching…')
+                : loaded && error === null
+                  ? countLabel(items.length, total, appliedQuery, t)
                   : null}
             </div>
 
-            {error && (
+            {error !== null && (
               <div className="launch-error launch-library-error" role="alert" data-testid="library-error">
-                <p>{error}</p>
-                <button type="button" className="launch-text-link" onClick={() => void load(appliedQuery, 0, false)}>Try again</button>
+                <p>{friendlyErrorCopy(error, t)}</p>
+                <button type="button" className="launch-text-link" onClick={() => void load(appliedQuery, 0, false)}>{t('Try again')}</button>
               </div>
             )}
 
             {loading && items.length === 0 && (
-              <p className="launch-library-loading"><LoaderCircle className="launch-spin" size={15} aria-hidden="true" /> Loading songs…</p>
+              <p className="launch-library-loading"><LoaderCircle className="launch-spin" size={15} aria-hidden="true" /> {t('Loading songs…')}</p>
             )}
 
-            {!loading && loaded && !error && items.length === 0 && (
+            {!loading && loaded && error === null && items.length === 0 && (
               <div className="launch-library-empty">
                 {appliedQuery ? (
                   <>
-                    <p>Nothing matches “{appliedQuery}” yet.</p>
-                    <p>Try a different word, or <button type="button" className="launch-text-link" onClick={showAll}>browse every song</button>.</p>
+                    <p>{t('Nothing matches “{query}” yet.', { query: appliedQuery })}</p>
+                    <p>
+                      {interpolateNodes(t('Try a different word, or {link}.'), {
+                        link: (
+                          <button type="button" className="launch-text-link" onClick={showAll}>
+                            {t('browse every song')}
+                          </button>
+                        ),
+                      })}
+                    </p>
                   </>
                 ) : (
-                  <p>There are no songs here yet. Come back a little later.</p>
+                  <p>{t('There are no songs here yet. Come back a little later.')}</p>
                 )}
               </div>
             )}
 
             {items.length > 0 && (
-              <ul className="launch-library-list" aria-label="Library tracks" data-testid="library-list">
+              <ul className="launch-library-list" aria-label={t('Library tracks')} data-testid="library-list">
                 {items.map((item) => renderRow(item, 'library'))}
               </ul>
             )}
@@ -459,7 +476,7 @@ export function LibraryDrawer({
                 disabled={loading}
                 data-testid="library-more"
               >
-                {loading ? 'Loading…' : 'Show more'}
+                {loading ? t('Loading…') : t('Show more')}
               </button>
             )}
           </section>
@@ -467,11 +484,11 @@ export function LibraryDrawer({
 
         {activeTab === 'liked' && (
           <section role="tabpanel" id="library-panel-liked" aria-labelledby="library-tab-liked" tabIndex={0} data-testid="liked-panel">
-            <p className="launch-library-scope">Liked songs are saved on this device only.</p>
+            <p className="launch-library-scope">{t('Liked songs are saved on this device only.')}</p>
             {localLibrary.favourites.length === 0 ? (
               <div className="launch-library-empty" data-testid="liked-empty">
-                <p>No liked songs yet.</p>
-                <p>Tap the heart on a song to keep it here. <button type="button" className="launch-text-link" onClick={() => selectTab('browse')}>Browse the library</button></p>
+                <p>{t('No liked songs yet.')}</p>
+                <p>{t('Tap the heart on a song to keep it here.')} <button type="button" className="launch-text-link" onClick={() => selectTab('browse')}>{t('Browse the library')}</button></p>
               </div>
             ) : renderStoredList(localLibrary.favourites, 'liked')}
           </section>
@@ -480,15 +497,15 @@ export function LibraryDrawer({
         {activeTab === 'recent' && (
           <section role="tabpanel" id="library-panel-recent" aria-labelledby="library-tab-recent" tabIndex={0} data-testid="recent-panel">
             <div className="launch-library-scope-row">
-              <p className="launch-library-scope">Recently played is kept on this device only, up to the last 20 songs.</p>
+              <p className="launch-library-scope">{t('Recently played is kept on this device only, up to the last 20 songs.')}</p>
               {localLibrary.recent.length > 0 && (
-                <button type="button" className="launch-text-link launch-library-scope__action" onClick={() => localLibrary.clearRecent()} data-testid="recent-clear">Clear</button>
+                <button type="button" className="launch-text-link launch-library-scope__action" onClick={() => localLibrary.clearRecent()} data-testid="recent-clear">{t('Clear')}</button>
               )}
             </div>
             {localLibrary.recent.length === 0 ? (
               <div className="launch-library-empty" data-testid="recent-empty">
-                <p>Nothing played yet.</p>
-                <p>Songs appear here after they&apos;ve been playing for a few seconds. <button type="button" className="launch-text-link" onClick={() => selectTab('browse')}>Browse the library</button></p>
+                <p>{t('Nothing played yet.')}</p>
+                <p>{t("Songs appear here after they've been playing for a few seconds.")} <button type="button" className="launch-text-link" onClick={() => selectTab('browse')}>{t('Browse the library')}</button></p>
               </div>
             ) : renderStoredList(localLibrary.recent, 'recent')}
           </section>

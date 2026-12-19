@@ -14,10 +14,11 @@ import {
 } from './api';
 import { formatDuration } from './format';
 import type { TextSongRequestFlag } from './flags';
+import { useI18n } from './i18n';
 import { cleanLibraryCaption } from './libraryPresentation';
 import { describeRequestOutcome, shouldPollRequest } from './requestOutcome';
 import { withGuestSession, type GuestSession } from './session';
-import { buildTrackShareUrl, shareTrackLink } from './share';
+import { buildTrackShareUrl, shareOutcomeMessage, shareTrackLink } from './share';
 
 export const REQUEST_POLL_MS = 9000;
 
@@ -38,8 +39,12 @@ const DURATIONS = [
 const POLL_RETRY_COPY = "We couldn't check on your song just now. Trying again in a moment.";
 const SHARE_NOTE_MS = 6000;
 
+type PollNote =
+  | { kind: 'retry' }
+  | { kind: 'cause'; cause: unknown };
+
 interface ShareNote {
-  text: string;
+  outcome: 'shared' | 'copied' | 'failed';
   url?: string;
 }
 
@@ -55,17 +60,18 @@ interface RequestDrawerProps {
 }
 
 export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiError, pollMs = REQUEST_POLL_MS }: RequestDrawerProps) {
+  const { t } = useI18n();
   const [prompt, setPrompt] = useState('');
   const [showMore, setShowMore] = useState(false);
   const [style, setStyle] = useState('');
   const [language, setLanguage] = useState('');
   const [duration, setDuration] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown | null>(null);
   const [result, setResult] = useState<SongRequestResponse | null>(null);
-  const [pollNote, setPollNote] = useState<string | null>(null);
+  const [pollNote, setPollNote] = useState<PollNote | null>(null);
   const [candidateBusyId, setCandidateBusyId] = useState<string | null>(null);
-  const [candidateError, setCandidateError] = useState<string | null>(null);
+  const [candidateError, setCandidateError] = useState<unknown | null>(null);
   const [shareNote, setShareNote] = useState<ShareNote | null>(null);
   const idempotencyRef = useRef<string | null>(null);
   const candidateKeyRef = useRef<{ trackId: string; key: string } | null>(null);
@@ -118,7 +124,7 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
       idempotencyRef.current = null;
     } catch (cause) {
       if (!aliveRef.current) return;
-      setError(friendlyErrorCopy(cause));
+      setError(cause);
       if (shouldRefreshFlagsFor(cause)) onApiErrorRef.current?.();
     } finally {
       if (aliveRef.current) setSubmitting(false);
@@ -141,7 +147,7 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
       setPollNote(null);
     } catch (cause) {
       if (!aliveRef.current) return;
-      setCandidateError(friendlyErrorCopy(cause));
+      setCandidateError(cause);
       if (shouldRefreshFlagsFor(cause)) onApiErrorRef.current?.();
     } finally {
       if (aliveRef.current) setCandidateBusyId(null);
@@ -150,11 +156,11 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
 
   const shareResultTrack = async (track: { id: string; title: string }): Promise<void> => {
     const url = buildTrackShareUrl(webOrigin, track.id);
-    const outcome = await shareTrackLink({ title: track.title, url });
+    const outcome = await shareTrackLink({ title: track.title, url, translate: t });
     if (!aliveRef.current || outcome === 'cancelled') return;
-    if (outcome === 'shared') setShareNote({ text: 'Shared.' });
-    else if (outcome === 'copied') setShareNote({ text: 'Link copied.' });
-    else setShareNote({ text: "Couldn't copy the link. Copy it here:", url });
+    if (outcome === 'shared') setShareNote({ outcome: 'shared' });
+    else if (outcome === 'copied') setShareNote({ outcome: 'copied' });
+    else setShareNote({ outcome: 'failed', url });
     if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
     shareTimerRef.current = window.setTimeout(() => { setShareNote(null); shareTimerRef.current = null; }, SHARE_NOTE_MS);
   };
@@ -184,10 +190,10 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
         if (cancelled) return;
         if (shouldRefreshFlagsFor(cause)) onApiErrorRef.current?.();
         if (cause instanceof ApiError && (cause.status === 404 || cause.status === 401)) {
-          setPollNote(friendlyErrorCopy(cause));
+          setPollNote({ kind: 'cause', cause });
           return;
         }
-        setPollNote(POLL_RETRY_COPY);
+        setPollNote({ kind: 'retry' });
         schedule(pollMs);
       }
     };
@@ -198,7 +204,7 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
     };
   }, [apiOrigin, polling, requestId, session, pollMs]);
 
-  const presentation = result ? describeRequestOutcome(result) : null;
+  const presentation = result ? describeRequestOutcome(result, t) : null;
   const similarTracks = result?.similar_tracks ?? [];
   const shareableTrack = result?.track ?? null;
 
@@ -206,25 +212,25 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
     <NightDrawer onClose={onClose} labelledBy="request-drawer-title">
       <div className="night-drawer__top">
         <div className="night-drawer__top-left" />
-        <button type="button" className="drawer-close" onClick={onClose} aria-label="Close request drawer">
-          Close <X size={15} strokeWidth={1.4} aria-hidden="true" />
+        <button type="button" className="drawer-close" onClick={onClose} aria-label={t('Close request drawer')}>
+          {t('Close')} <X size={15} strokeWidth={1.4} aria-hidden="true" />
         </button>
       </div>
       <div className="night-drawer__scroll" data-testid="request-drawer">
         <header className="drawer-heading">
-          <h2 id="request-drawer-title" className="drawer-title">Request a song</h2>
-          <p className="drawer-intro">Tell us a mood, a scene, or a feeling. We&apos;ll take it from there.</p>
+          <h2 id="request-drawer-title" className="drawer-title">{t('Request a song')}</h2>
+          <p className="drawer-intro">{t("Tell us a mood, a scene, or a feeling. We'll take it from there.")}</p>
         </header>
 
         <form className="request-form launch-request-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
-          <label htmlFor="request-prompt" className="sr-only">What would you like to hear?</label>
+          <label htmlFor="request-prompt" className="sr-only">{t('What would you like to hear?')}</label>
           <textarea
             id="request-prompt"
             className="request-textarea"
             data-testid="request-prompt"
             value={prompt}
             onChange={(event) => editField(setPrompt, event.target.value.slice(0, 300))}
-            placeholder="A slow, warm song for the last train home…"
+            placeholder={t('A slow, warm song for the last train home…')}
             rows={4}
             maxLength={300}
             required
@@ -238,22 +244,22 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
               disabled={!prompt.trim() || submitting}
             >
               {submitting && <LoaderCircle className="launch-spin" size={14} aria-hidden="true" />}
-              {submitting ? 'Sending…' : 'Send request'}
+              {submitting ? t('Sending…') : t('Send request')}
             </button>
           </div>
         </form>
 
         <div className="launch-ideas">
-          <span className="field-label">A few ideas</span>
+          <span className="field-label">{t('A few ideas')}</span>
           <div className="launch-idea-chips">
             {IDEAS.map((idea) => (
               <button
                 key={idea}
                 type="button"
                 className="launch-idea-chip"
-                onClick={() => editField(setPrompt, idea)}
+                onClick={() => editField(setPrompt, t(idea))}
               >
-                {idea}
+                {t(idea)}
               </button>
             ))}
           </div>
@@ -267,37 +273,37 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
           aria-controls="request-advanced"
           data-testid="request-more"
         >
-          {showMore ? 'Fewer options' : 'More options'}
+          {showMore ? t('Fewer options') : t('More options')}
           <ChevronDown size={15} strokeWidth={1.5} aria-hidden="true" className={showMore ? 'launch-toggle-more__chevron is-open' : 'launch-toggle-more__chevron'} />
         </button>
 
         {showMore && (
           <div className="launch-advanced" id="request-advanced">
-            <p className="launch-advanced__note">All optional — they only help shape the song.</p>
+            <p className="launch-advanced__note">{t('All optional — they only help shape the song.')}</p>
             <label className="launch-field">
-              <span className="field-label">Style or voice</span>
+              <span className="field-label">{t('Style or voice')}</span>
               <input
                 className="night-input launch-input"
                 value={style}
                 onChange={(event) => editField(setStyle, event.target.value.slice(0, 60))}
-                placeholder="Warm female vocal"
+                placeholder={t('Warm female vocal')}
                 maxLength={60}
                 data-testid="request-style"
               />
             </label>
             <label className="launch-field">
-              <span className="field-label">Language</span>
+              <span className="field-label">{t('Language')}</span>
               <input
                 className="night-input launch-input"
                 value={language}
                 onChange={(event) => editField(setLanguage, event.target.value.slice(0, 30))}
-                placeholder="English"
+                placeholder={t('English')}
                 maxLength={30}
                 data-testid="request-language"
               />
             </label>
             <label className="launch-field launch-field--full">
-              <span className="field-label">Length</span>
+              <span className="field-label">{t('Length')}</span>
               <select
                 className="night-select launch-select"
                 value={duration}
@@ -305,14 +311,14 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
                 data-testid="request-duration"
               >
                 {DURATIONS.map((item) => (
-                  <option key={item.value} value={item.value}>{item.label}</option>
+                  <option key={item.value} value={item.value}>{t(item.label)}</option>
                 ))}
               </select>
             </label>
           </div>
         )}
 
-        {error && <p className="launch-error" role="alert" data-testid="request-error">{error}</p>}
+        {error !== null && <p className="launch-error" role="alert" data-testid="request-error">{friendlyErrorCopy(error, t)}</p>}
 
         {presentation && result && (
           <div
@@ -335,7 +341,11 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
             {presentation.etaLine && (
               <p className="launch-result__eta" data-testid="request-result-eta">{presentation.etaLine}</p>
             )}
-            {pollNote && <p className="launch-result__poll" data-testid="request-poll-note">{pollNote}</p>}
+            {pollNote && (
+              <p className="launch-result__poll" data-testid="request-poll-note">
+                {pollNote.kind === 'retry' ? t(POLL_RETRY_COPY) : friendlyErrorCopy(pollNote.cause, t)}
+              </p>
+            )}
             {shareableTrack && (
               <div className="launch-result__share">
                 <button
@@ -344,11 +354,11 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
                   data-testid="request-share"
                   onClick={() => void shareResultTrack({ id: shareableTrack.id, title: shareableTrack.title })}
                 >
-                  Share
+                  {t('Share')}
                 </button>
                 {shareNote && (
                   <span className="launch-result__share-note" role="status" data-testid="request-share-note">
-                    {shareNote.text}{shareNote.url && <> <code data-testid="request-share-url">{shareNote.url}</code></>}
+                    {shareOutcomeMessage(shareNote.outcome, t)}{shareNote.url && <> <code data-testid="request-share-url">{shareNote.url}</code></>}
                   </span>
                 )}
               </div>
@@ -358,8 +368,8 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
 
         {similarTracks.length > 0 && (
           <section className="launch-similar" data-testid="similar-tracks" aria-labelledby="similar-tracks-title">
-            <h3 id="similar-tracks-title" className="launch-similar__title">Close picks from the library</h3>
-            <p className="launch-similar__hint">Pick one to add it to the show.</p>
+            <h3 id="similar-tracks-title" className="launch-similar__title">{t('Close picks from the library')}</h3>
+            <p className="launch-similar__hint">{t('Pick one to add it to the show.')}</p>
             <ul className="launch-similar__list">
               {similarTracks.map((candidate) => {
                 const caption = cleanLibraryCaption(candidate.caption);
@@ -380,18 +390,18 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
                       aria-busy={busy || undefined}
                     >
                       {busy && <LoaderCircle className="launch-spin" size={12} aria-hidden="true" />}
-                      {busy ? 'Requesting…' : 'Request'}
+                      {busy ? t('Requesting…') : t('Request')}
                     </button>
                   </li>
                 );
               })}
             </ul>
-            {candidateError && <p className="launch-error" role="alert" data-testid="similar-error">{candidateError}</p>}
+            {candidateError !== null && <p className="launch-error" role="alert" data-testid="similar-error">{friendlyErrorCopy(candidateError, t)}</p>}
           </section>
         )}
 
         <p className="launch-drawer-fineprint">
-          Requests are text only. Everything on Midnight FM is made with AI and may be broadcast publicly — please don&apos;t include personal details.
+          {t("Requests are text only. Everything on Midnight FM is made with AI and may be broadcast publicly — please don't include personal details.")}
         </p>
       </div>
     </NightDrawer>

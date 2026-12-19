@@ -388,7 +388,7 @@ describe('LaunchApp welcome, on-air and settings (normal UI)', () => {
     expect(terms).toMatch(/warranty/i);
     expect(terms).toContain('display-only');
     expect(terms).toContain('rejoins whatever is on air');
-    expect(terms).toContain('There are no human hosts or human voices.');
+    expect(terms).toContain('All vocals are synthetic; there are no live human hosts or live callers.');
     expect(terms).not.toMatch(/host voices/i);
     expect(terms.toLowerCase()).not.toContain('seek');
     expect(terms).not.toMatch(/pause, seek/i);

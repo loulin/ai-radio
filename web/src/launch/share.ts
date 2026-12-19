@@ -1,5 +1,7 @@
 /* Track share links: origin + '/?track=' + uuid, native share sheet, clipboard fallback. */
 
+import { sourceTranslate, type Translate } from './i18nCore';
+
 export type ShareOutcome = 'shared' | 'copied' | 'cancelled' | 'failed';
 
 export interface ShareClipboard {
@@ -16,6 +18,8 @@ export interface ShareTrackOptions {
   url: string;
   navigator?: ShareNavigator;
   copy?: (text: string) => Promise<boolean>;
+  /** Optional translator for the share-sheet sentence; defaults to English. */
+  translate?: Translate;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -92,11 +96,26 @@ export async function copyTextToClipboard(text: string, nav?: ShareNavigator): P
   return legacyCopy(text);
 }
 
+/** Short status copy shown after a share attempt. */
+export function shareOutcomeMessage(
+  outcome: 'shared' | 'copied' | 'failed',
+  t: Translate = sourceTranslate,
+): string {
+  if (outcome === 'shared') return t('Shared.');
+  if (outcome === 'copied') return t('Link copied.');
+  return t("Couldn't copy the link. Copy it here:");
+}
+
 export async function shareTrackLink(options: ShareTrackOptions): Promise<ShareOutcome> {
   const nav = options.navigator ?? defaultNavigator();
   if (nav && typeof nav.share === 'function') {
+    const t = options.translate ?? sourceTranslate;
     try {
-      await nav.share({ title: `${options.title} — Midnight FM`, text: `Listen to ${options.title} on Midnight FM`, url: options.url });
+      await nav.share({
+        title: `${options.title} — Midnight FM`,
+        text: t('Listen to {title} on Midnight FM', { title: options.title }),
+        url: options.url,
+      });
       return 'shared';
     } catch (error) {
       const name = typeof error === 'object' && error !== null && 'name' in error

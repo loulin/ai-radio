@@ -113,8 +113,8 @@ class LaunchBootstrap {
     required this.apiOrigin,
     required this.cdnOrigin,
     required this.webOrigin,
-    required this.privacyUrl,
-    required this.termsUrl,
+    required this.privacyPolicyUrl,
+    required this.termsOfUseUrl,
     required this.supportEmail,
     required this.minSupportedVersion,
     required this.latestVersion,
@@ -128,8 +128,8 @@ class LaunchBootstrap {
   final Uri apiOrigin;
   final Uri cdnOrigin;
   final Uri webOrigin;
-  final Uri privacyUrl;
-  final Uri termsUrl;
+  final Uri privacyPolicyUrl;
+  final Uri termsOfUseUrl;
   final String supportEmail;
   final String minSupportedVersion;
   final String latestVersion;
@@ -177,12 +177,12 @@ class LaunchBootstrap {
       requireHttps: requireHttps,
       origin: true,
     );
-    final Uri privacyUrl = _parseHttpUri(
+    final Uri privacyPolicyUrl = _parseHttpUri(
       launchJsonString(legal, 'privacy_url', path: 'legal'),
       'bootstrap.legal.privacy_url',
       requireHttps: requireHttps,
     );
-    final Uri termsUrl = _parseHttpUri(
+    final Uri termsOfUseUrl = _parseHttpUri(
       launchJsonString(legal, 'terms_url', path: 'legal'),
       'bootstrap.legal.terms_url',
       requireHttps: requireHttps,
@@ -216,8 +216,8 @@ class LaunchBootstrap {
       apiOrigin: apiOrigin,
       cdnOrigin: cdnOrigin,
       webOrigin: webOrigin,
-      privacyUrl: privacyUrl,
-      termsUrl: termsUrl,
+      privacyPolicyUrl: privacyPolicyUrl,
+      termsOfUseUrl: termsOfUseUrl,
       supportEmail: supportEmail,
       minSupportedVersion: minVersion,
       latestVersion: latestVersion,
@@ -239,8 +239,8 @@ class LaunchBootstrap {
       'cdn_origin': cdnOrigin.toString(),
       'web_origin': webOrigin.toString(),
       'legal': <String, dynamic>{
-        'privacy_url': privacyUrl.toString(),
-        'terms_url': termsUrl.toString(),
+        'privacy_url': privacyPolicyUrl.toString(),
+        'terms_url': termsOfUseUrl.toString(),
         'support_email': supportEmail,
       },
       'min_supported_version': minSupportedVersion,
@@ -343,8 +343,8 @@ LaunchBootstrap builtinFallbackBootstrap(LaunchEnvironment environment) {
     apiOrigin: environment.apiOrigin,
     cdnOrigin: environment.cdnOrigin,
     webOrigin: environment.webOrigin,
-    privacyUrl: joinLaunchUrl(environment.webOrigin, '/privacy'),
-    termsUrl: joinLaunchUrl(environment.webOrigin, '/terms'),
+    privacyPolicyUrl: joinLaunchUrl(environment.webOrigin, '/privacy'),
+    termsOfUseUrl: joinLaunchUrl(environment.webOrigin, '/terms'),
     supportEmail: launchDefaultSupportEmail,
     minSupportedVersion: launchAppVersion,
     latestVersion: launchAppVersion,

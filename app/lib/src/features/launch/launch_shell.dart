@@ -12,6 +12,7 @@ import '../../core/launch/launch_links.dart';
 import '../../core/launch/local_library.dart';
 import '../../core/launch/timeline_controller.dart';
 import '../../design_system/design_system.dart';
+import '../../i18n/app_localizations.dart';
 import 'launch_keys.dart';
 import 'launch_legal_page.dart';
 import 'launch_library_view.dart';
@@ -162,6 +163,7 @@ class _LaunchShellState extends ConsumerState<LaunchShell>
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     // Server gate signals from now/maintenance and recovery to live both
     // revalidate config silently, so gates and flags catch up without a tap.
     ref.listen<TimelineState>(timelineControllerProvider, (
@@ -289,7 +291,7 @@ class _LaunchShellState extends ConsumerState<LaunchShell>
             ? () => _openReport(
                 trackId: timeline.trackId,
                 subjectLabel: timeline.title.isEmpty
-                    ? 'Current track'
+                    ? l10n.t('Current track')
                     : timeline.title,
               )
             : null,
@@ -400,6 +402,7 @@ class _LaunchTopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return SizedBox(
       height: 56,
       child: Padding(
@@ -417,7 +420,7 @@ class _LaunchTopBar extends StatelessWidget {
             const Spacer(),
             Semantics(
               button: true,
-              label: 'Settings',
+              label: l10n.t('Settings'),
               child: ExcludeSemantics(
                 child: Material(
                   type: MaterialType.transparency,
@@ -457,10 +460,10 @@ class _LaunchTabBar extends StatelessWidget {
   final RadioSurface surface;
   final ValueChanged<LaunchTab> onTap;
 
-  static const Map<LaunchTab, String> _labels = <LaunchTab, String>{
-    LaunchTab.onAir: 'On Air',
-    LaunchTab.request: 'Request',
-    LaunchTab.library: 'Library',
+  static String _label(LaunchTab tab, AppLocalizations l10n) => switch (tab) {
+    LaunchTab.onAir => l10n.t('On Air'),
+    LaunchTab.request => l10n.t('Request'),
+    LaunchTab.library => l10n.t('Library'),
   };
 
   static const Map<LaunchTab, Key> _keys = <LaunchTab, Key>{
@@ -471,6 +474,7 @@ class _LaunchTabBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final RadioPalette palette = surface.palette;
     final double bottomInset = MediaQuery.paddingOf(context).bottom;
     return Container(
@@ -487,7 +491,7 @@ class _LaunchTabBar extends StatelessWidget {
               Expanded(
                 child: _TabButton(
                   tabKey: _keys[tab]!,
-                  label: _labels[tab]!,
+                  label: _label(tab, l10n),
                   selected: tab == current,
                   palette: palette,
                   onTap: () => onTap(tab),
@@ -566,6 +570,7 @@ class _LaunchSplash extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     const RadioPalette palette = RadioPalette.night;
     return RadioSurfaceScope(
       surface: RadioSurface.night,
@@ -603,7 +608,7 @@ class _LaunchSplash extends StatelessWidget {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'Tuning in…',
+                      l10n.t('Tuning in…'),
                       style: RadioTypography.caption.copyWith(
                         color: palette.muted,
                       ),
@@ -627,6 +632,7 @@ class _LaunchWelcomeGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     const RadioPalette palette = RadioPalette.night;
     return RadioSurfaceScope(
       surface: RadioSurface.night,
@@ -664,7 +670,9 @@ class _LaunchWelcomeGate extends StatelessWidget {
                           ),
                           const SizedBox(height: 18),
                           Text(
-                            'A late-night station for the quiet hours. Songs for the long way home.',
+                            l10n.t(
+                              'A late-night station for the quiet hours. Songs for the long way home.',
+                            ),
                             style: RadioTypography.body.copyWith(
                               color: palette.text.withValues(alpha: 0.8),
                               fontSize: 16,
@@ -673,7 +681,7 @@ class _LaunchWelcomeGate extends StatelessWidget {
                           ),
                           const SizedBox(height: 16),
                           Text(
-                            'AI-generated music',
+                            l10n.t('AI-generated music'),
                             key: LaunchKeys.welcomeAiDisclosure,
                             style: RadioTypography.caption.copyWith(
                               color: palette.text.withValues(alpha: 0.62),
@@ -684,13 +692,15 @@ class _LaunchWelcomeGate extends StatelessWidget {
                           const SizedBox(height: 52),
                           PrimaryPillButton(
                             key: LaunchKeys.welcomeStartButton,
-                            label: 'Start listening',
+                            label: l10n.t('Start listening'),
                             onPressed: onEnter,
                           ),
                           const SizedBox(height: 14),
                           Center(
                             child: Text(
-                              'No account needed · No name or email required',
+                              l10n.t(
+                                'No account needed · No name or email required',
+                              ),
                               textAlign: TextAlign.center,
                               style: RadioTypography.caption.copyWith(
                                 color: palette.muted,
@@ -703,7 +713,7 @@ class _LaunchWelcomeGate extends StatelessWidget {
                             children: <Widget>[
                               _WelcomeLegalLink(
                                 key: LaunchKeys.welcomePrivacyLink,
-                                label: 'Privacy Policy',
+                                label: l10n.t('Privacy Policy'),
                                 palette: palette,
                                 onTap: () =>
                                     onOpenLegal(LaunchLegalDocument.privacy),
@@ -721,7 +731,7 @@ class _LaunchWelcomeGate extends StatelessWidget {
                               ),
                               _WelcomeLegalLink(
                                 key: LaunchKeys.welcomeTermsLink,
-                                label: 'Terms of Use',
+                                label: l10n.t('Terms of Use'),
                                 palette: palette,
                                 onTap: () =>
                                     onOpenLegal(LaunchLegalDocument.terms),
@@ -730,7 +740,7 @@ class _LaunchWelcomeGate extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '18+ only',
+                            l10n.t('18+ only'),
                             key: LaunchKeys.welcomeAgeNote,
                             style: RadioTypography.caption.copyWith(
                               color: palette.muted,
@@ -859,9 +869,10 @@ class _LaunchMaintenanceGate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     const RadioPalette palette = RadioPalette.night;
     final String display = message.trim().isEmpty
-        ? 'The station is taking a short break.'
+        ? l10n.t('The station is taking a short break.')
         : message.trim();
     return _GateFrame(
       child: Column(
@@ -869,7 +880,7 @@ class _LaunchMaintenanceGate extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            "We're tuning the signal.",
+            l10n.t("We're tuning the signal."),
             style: RadioTypography.displayL.copyWith(
               color: palette.text,
               fontSize: 34,
@@ -886,7 +897,9 @@ class _LaunchMaintenanceGate extends StatelessWidget {
           ),
           const SizedBox(height: 18),
           Text(
-            'The station will be back on its own. No need to do anything.',
+            l10n.t(
+              'The station will be back on its own. No need to do anything.',
+            ),
             style: RadioTypography.caption.copyWith(color: palette.muted),
           ),
           const SizedBox(height: 10),
@@ -899,7 +912,10 @@ class _LaunchMaintenanceGate extends StatelessWidget {
               minimumSize: const Size(44, 44),
               alignment: Alignment.centerLeft,
             ),
-            child: Text('Check again', style: _quietTextButtonStyle(palette)),
+            child: Text(
+              l10n.t('Check again'),
+              style: _quietTextButtonStyle(palette),
+            ),
           ),
         ],
       ),
@@ -935,6 +951,7 @@ class _LaunchUpdateGate extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     const RadioPalette palette = RadioPalette.night;
     final String? storeUrl = _storeUrlForPlatform();
     return _GateFrame(
@@ -943,7 +960,7 @@ class _LaunchUpdateGate extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            'A new version is on the air.',
+            l10n.t('A new version is on the air.'),
             style: RadioTypography.displayL.copyWith(
               color: palette.text,
               fontSize: 34,
@@ -951,7 +968,13 @@ class _LaunchUpdateGate extends ConsumerWidget {
           ),
           const SizedBox(height: 14),
           Text(
-            'Midnight FM $latestVersion is ready. This version ($launchAppVersion) is no longer supported — please update the app to keep listening.',
+            l10n.t(
+              'Midnight FM {latestVersion} is ready. This version ({appVersion}) is no longer supported — please update the app to keep listening.',
+              <String, Object?>{
+                'latestVersion': latestVersion,
+                'appVersion': launchAppVersion,
+              },
+            ),
             style: RadioTypography.body.copyWith(
               color: palette.text.withValues(alpha: 0.8),
               height: 1.65,
@@ -963,7 +986,7 @@ class _LaunchUpdateGate extends ConsumerWidget {
               constraints: const BoxConstraints(maxWidth: 240),
               child: PrimaryPillButton(
                 key: LaunchKeys.updateStoreButton,
-                label: 'Update the app',
+                label: l10n.t('Update the app'),
                 onPressed: () => unawaited(
                   ref
                       .read(externalLinkLauncherProvider)
@@ -975,7 +998,10 @@ class _LaunchUpdateGate extends ConsumerWidget {
           const SizedBox(height: 12),
           Semantics(
             button: true,
-            label: 'Email support at $supportEmail',
+            label: l10n.t(
+              'Email support at {email}',
+              <String, Object?>{'email': supportEmail},
+            ),
             child: ExcludeSemantics(
               child: InkWell(
                 onTap: () => unawaited(
@@ -986,7 +1012,10 @@ class _LaunchUpdateGate extends ConsumerWidget {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    'Need help? $supportEmail',
+                    l10n.t(
+                      'Need help? {email}',
+                      <String, Object?>{'email': supportEmail},
+                    ),
                     style: RadioTypography.caption.copyWith(
                       color: palette.muted,
                       decoration: TextDecoration.underline,
@@ -1007,7 +1036,10 @@ class _LaunchUpdateGate extends ConsumerWidget {
               minimumSize: const Size(44, 44),
               alignment: Alignment.centerLeft,
             ),
-            child: Text('Check again', style: _quietTextButtonStyle(palette)),
+            child: Text(
+              l10n.t('Check again'),
+              style: _quietTextButtonStyle(palette),
+            ),
           ),
         ],
       ),
@@ -1022,13 +1054,14 @@ class _LaunchBootstrapError extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     const RadioPalette palette = RadioPalette.night;
     return _GateFrame(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            'The signal is quiet.',
+            l10n.t('The signal is quiet.'),
             style: RadioTypography.displayL.copyWith(
               color: palette.text,
               fontSize: 34,
@@ -1036,7 +1069,9 @@ class _LaunchBootstrapError extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Text(
-            "We couldn't reach the station. Check your connection and try again.",
+            l10n.t(
+              "We couldn't reach the station. Check your connection and try again.",
+            ),
             style: RadioTypography.body.copyWith(
               color: palette.text.withValues(alpha: 0.8),
               height: 1.65,
@@ -1045,7 +1080,10 @@ class _LaunchBootstrapError extends StatelessWidget {
           const SizedBox(height: 24),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 240),
-            child: PrimaryPillButton(label: 'Try again', onPressed: onRetry),
+            child: PrimaryPillButton(
+              label: l10n.t('Try again'),
+              onPressed: onRetry,
+            ),
           ),
         ],
       ),

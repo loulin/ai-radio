@@ -10,6 +10,7 @@ import '../../core/launch/local_library.dart';
 import '../../core/launch/timeline_controller.dart';
 import '../../core/launch/timeline_math.dart';
 import '../../design_system/design_system.dart';
+import '../../i18n/app_localizations.dart';
 import 'launch_keys.dart';
 import 'launch_legal_page.dart';
 import 'launch_sleep_timer_sheet.dart';
@@ -56,13 +57,21 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
           .shareTrack(
             title: state.title,
             caption: state.caption,
+            message: AppLocalizations.of(context).t(
+              'Listen to {title} on Midnight FM',
+              <String, Object?>{'title': state.title},
+            ),
             url: url,
             sharePositionOrigin: origin,
           );
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Couldn't open the share sheet.")),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context).t("Couldn't open the share sheet."),
+            ),
+          ),
         );
       }
     } finally {
@@ -103,6 +112,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
   @override
   Widget build(BuildContext context) {
     final RadioPalette palette = context.radioPalette;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final TimelineState state = ref.watch(timelineControllerProvider);
     final TimelineController controller = ref.read(
       timelineControllerProvider.notifier,
@@ -132,7 +142,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: Text(
-                    'Play rejoins the live station.',
+                    l10n.t('Play rejoins the live station.'),
                     key: LaunchKeys.onAirPausedHint,
                     style: RadioTypography.caption.copyWith(
                       color: palette.muted,
@@ -144,7 +154,9 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Text(
-                    "Live stream unavailable — playing our backup playlist. We'll switch back automatically.",
+                    l10n.t(
+                      "Live stream unavailable — playing our backup playlist. We'll switch back automatically.",
+                    ),
                     key: LaunchKeys.onAirFallbackNotice,
                     style: RadioTypography.caption.copyWith(
                       color: palette.muted,
@@ -181,15 +193,15 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                           key: LaunchKeys.onAirFavouriteButton,
                           icon: RadioGlyph.heart,
                           label: isFavourite
-                              ? 'Remove from Liked'
-                              : 'Save to Liked',
+                              ? l10n.t('Remove from Liked')
+                              : l10n.t('Save to Liked'),
                           isToggle: true,
                           active: isFavourite,
                           onPressed: () => unawaited(_toggleFavourite(state)),
                         ),
                         Semantics(
                           button: true,
-                          label: 'Share track',
+                          label: l10n.t('Share track'),
                           child: ExcludeSemantics(
                             child: IconButton(
                               key: LaunchKeys.onAirShareButton,
@@ -223,7 +235,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                 ],
                 const SizedBox(height: 14),
                 Text(
-                  'AI-generated music',
+                  l10n.t('AI-generated music'),
                   key: LaunchKeys.onAirAiNote,
                   style: RadioTypography.caption.copyWith(
                     color: palette.muted.withValues(alpha: 0.86),
@@ -243,9 +255,12 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                 Semantics(
                   key: LaunchKeys.onAirProgressBar,
                   container: true,
-                  label: 'Live progress',
+                  label: l10n.t('Live progress'),
                   value:
-                      '${formatTimelineTime(displayedPosition)} of ${formatTimelineTime(duration)}',
+                      l10n.t('{position} of {duration}', <String, Object?>{
+                        'position': formatTimelineTime(displayedPosition),
+                        'duration': formatTimelineTime(duration),
+                      }),
                   child: ExcludeSemantics(
                     child: SizedBox(
                       height: 4,
@@ -311,7 +326,11 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Sleep timer · ${formatSleepCountdown(state.sleepRemainingSec!)}',
+                          l10n.t('Sleep timer · {time}', <String, Object?>{
+                            'time': formatSleepCountdown(
+                              state.sleepRemainingSec!,
+                            ),
+                          }),
                           key: LaunchKeys.onAirSleepCountdown,
                           style: RadioTypography.caption.copyWith(
                             color: palette.text.withValues(alpha: 0.82),
@@ -328,7 +347,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                           minimumSize: const Size(44, 44),
                         ),
                         child: Text(
-                          'Cancel',
+                          l10n.t('Cancel'),
                           style: RadioTypography.caption.copyWith(
                             color: palette.muted,
                             decoration: TextDecoration.underline,
@@ -344,7 +363,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                   Container(height: 1, color: palette.line),
                   const SizedBox(height: 16),
                   Text(
-                    'Up next',
+                    l10n.t('Up next'),
                     style: RadioTypography.caption.copyWith(
                       color: palette.muted,
                       fontSize: 12,
@@ -370,7 +389,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                     children: <Widget>[
                       _FooterLegalLink(
                         key: LaunchKeys.onAirPrivacyLink,
-                        label: 'Privacy Policy',
+                        label: l10n.t('Privacy Policy'),
                         palette: palette,
                         onTap: () =>
                             widget.onOpenLegal!(LaunchLegalDocument.privacy),
@@ -386,7 +405,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                       ),
                       _FooterLegalLink(
                         key: LaunchKeys.onAirTermsLink,
-                        label: 'Terms of Use',
+                        label: l10n.t('Terms of Use'),
                         palette: palette,
                         onTap: () =>
                             widget.onOpenLegal!(LaunchLegalDocument.terms),
@@ -402,6 +421,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
   }
 
   Widget _buildLoading(RadioPalette palette) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return Padding(
       padding: const EdgeInsets.only(top: 54),
       child: Center(
@@ -425,7 +445,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
             ),
             const SizedBox(height: 14),
             Text(
-              'Tuning in…',
+              l10n.t('Tuning in…'),
               key: LaunchKeys.onAirNotice,
               textAlign: TextAlign.center,
               style: RadioTypography.bodySmall.copyWith(color: palette.muted),
@@ -441,6 +461,8 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
     TimelineState state,
     TimelineController controller,
   ) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
+    final String? message = state.errorMessage;
     return Padding(
       key: LaunchKeys.onAirError,
       padding: const EdgeInsets.only(top: 40),
@@ -448,7 +470,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           Text(
-            'The signal is quiet.',
+            l10n.t('The signal is quiet.'),
             style: RadioTypography.displayL.copyWith(
               color: palette.text,
               fontSize: 34,
@@ -456,8 +478,11 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
           ),
           const SizedBox(height: 10),
           Text(
-            state.errorMessage ??
-                "We couldn't reach the station. We'll try again shortly.",
+            message == null
+                ? l10n.t(
+                    "We couldn't reach the station. We'll try again shortly.",
+                  )
+                : l10n.t(message),
             style: RadioTypography.body.copyWith(
               color: palette.text.withValues(alpha: 0.78),
               height: 1.6,
@@ -465,7 +490,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Trying again on its own.',
+            l10n.t('Trying again on its own.'),
             style: RadioTypography.caption.copyWith(color: palette.muted),
           ),
           const SizedBox(height: 18),
@@ -479,7 +504,7 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
               alignment: Alignment.centerLeft,
             ),
             child: Text(
-              'Try again',
+              l10n.t('Try again'),
               style: RadioTypography.caption.copyWith(
                 color: palette.muted,
                 fontSize: 12.5,
@@ -494,23 +519,25 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
   }
 }
 
-String _statusLabel(TimelineState state) {
-  if (state.isPaused) return 'Paused';
+String _statusLabel(AppLocalizations l10n, TimelineState state) {
+  if (state.isPaused) return l10n.t('Paused');
   switch (state.phase) {
     case TimelinePhase.idle:
     case TimelinePhase.loading:
     case TimelinePhase.buffering:
-      return 'Tuning in…';
+      return l10n.t('Tuning in…');
     case TimelinePhase.playing:
-      return state.isFallback ? 'Backup playlist' : 'Live';
+      return state.isFallback
+          ? l10n.t('Backup playlist')
+          : l10n.t('Live');
     case TimelinePhase.fallback:
-      return 'Backup playlist';
+      return l10n.t('Backup playlist');
     case TimelinePhase.reconnecting:
-      return 'Reconnecting…';
+      return l10n.t('Reconnecting…');
     case TimelinePhase.error:
-      return 'Off air';
+      return l10n.t('Off air');
     case TimelinePhase.paused:
-      return 'Paused';
+      return l10n.t('Paused');
   }
 }
 
@@ -522,6 +549,7 @@ class _StatusLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final bool livePlaying =
         state.phase == TimelinePhase.playing ||
         state.phase == TimelinePhase.fallback;
@@ -530,14 +558,17 @@ class _StatusLine extends StatelessWidget {
         : livePlaying
         ? palette.signal
         : palette.muted;
-    final String label = _statusLabel(state);
+    final String label = _statusLabel(l10n, state);
     return Row(
       children: <Widget>[
         SignalDot(
           size: 7,
           color: color,
           animate: livePlaying,
-          semanticLabel: 'Station status: $label',
+          semanticLabel: l10n.t(
+            'Station status: {status}',
+            <String, Object?>{'status': label},
+          ),
         ),
         const SizedBox(width: 8),
         AnimatedSwitcher(
@@ -576,6 +607,7 @@ class _ControlsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return Row(
       children: <Widget>[
         Expanded(
@@ -593,7 +625,9 @@ class _ControlsRow extends StatelessWidget {
           isPlaying: state.isPlaying,
           isLoading: state.isBusy,
           size: 68,
-          semanticLabel: state.isPlaying ? 'Pause' : 'Play',
+          semanticLabel: state.isPlaying
+              ? l10n.t('Pause')
+              : l10n.t('Play'),
           onPressed: state.isBusy
               ? null
               : () => unawaited(controller.togglePlayPause()),
@@ -604,7 +638,7 @@ class _ControlsRow extends StatelessWidget {
             child: LineIconButton(
               key: LaunchKeys.onAirMoreButton,
               icon: RadioGlyph.more,
-              label: 'More options',
+              label: l10n.t('More options'),
               onPressed: onMore,
             ),
           ),
@@ -622,6 +656,7 @@ class _OnAirMoreSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final RadioPalette palette = context.radioPalette;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return Container(
       key: LaunchKeys.onAirMoreSheet,
       decoration: BoxDecoration(
@@ -646,14 +681,14 @@ class _OnAirMoreSheet extends StatelessWidget {
             _OnAirMenuItem(
               key: LaunchKeys.onAirMenuShare,
               icon: Icons.ios_share_rounded,
-              label: 'Share this track',
+              label: l10n.t('Share this track'),
               palette: palette,
               onTap: () => Navigator.of(context).pop(_OnAirMenuAction.share),
             ),
             _OnAirMenuItem(
               key: LaunchKeys.onAirMenuSleep,
               icon: Icons.bedtime_outlined,
-              label: 'Sleep timer',
+              label: l10n.t('Sleep timer'),
               palette: palette,
               onTap: () => Navigator.of(context).pop(_OnAirMenuAction.sleep),
             ),
@@ -661,7 +696,7 @@ class _OnAirMoreSheet extends StatelessWidget {
               _OnAirMenuItem(
                 key: LaunchKeys.onAirReportButton,
                 icon: Icons.flag_outlined,
-                label: 'Report this track',
+                label: l10n.t('Report this track'),
                 palette: palette,
                 onTap: () => Navigator.of(context).pop(_OnAirMenuAction.report),
               ),
@@ -733,9 +768,10 @@ class _MuteButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return Semantics(
       button: true,
-      label: state.isMuted ? 'Unmute audio' : 'Mute audio',
+      label: state.isMuted ? l10n.t('Unmute audio') : l10n.t('Mute audio'),
       child: ExcludeSemantics(
         child: Material(
           color: palette.raised.withValues(alpha: 0.55),

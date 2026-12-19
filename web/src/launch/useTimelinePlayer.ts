@@ -6,6 +6,7 @@ import { ServerClock, clampSeconds } from './clock';
 import { httpJson, resolveMediaUrl } from './api';
 import { fallbackPlaybackAt, parseFallbackManifest, type FallbackManifest, type FallbackTrack } from './fallbackTimeline';
 import { installMediaSessionHandlers, updateMediaSessionMetadata, updateMediaSessionPlaybackState } from './mediaSession';
+import { useI18n } from './i18n';
 import {
   anchorFromNow,
   classifyTimelineUpdate,
@@ -156,6 +157,7 @@ function isConfigRelevantNowFailure(status: number, code: string | null): boolea
 }
 
 export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: TimelinePlayerOptions = {}): TimelinePlayerApi {
+  const { t } = useI18n();
   const [state, setState] = useState<PlayerState>(INITIAL_PLAYER_STATE);
   const stateRef = useRef<PlayerState>(INITIAL_PLAYER_STATE);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -226,11 +228,11 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     }
   }, []);
 
-  const scheduleGraphFade = useCallback((endsAtMs: number) => {
+  const scheduleGraphFade = useCallback((endsAtMs: number, remainingMs?: number) => {
     const graph = graphRef.current;
     if (!graph || graph.context.state !== 'running') return;
     try {
-      const remainingSec = Math.max(0, (endsAtMs - Date.now()) / 1000);
+      const remainingSec = Math.max(0, (remainingMs ?? (endsAtMs - Date.now())) / 1000);
       const now = graph.context.currentTime;
       const gain = graph.gain.gain;
       gain.cancelScheduledValues(now);
@@ -370,7 +372,7 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     const endsAt = Date.now() + durationMs;
     sleepEndsAtRef.current = endsAt;
     const graph = graphRef.current;
-    if (graph && graph.context.state === 'running') scheduleGraphFade(endsAt);
+    if (graph && graph.context.state === 'running') scheduleGraphFade(endsAt, durationMs);
     patch({ sleepEndsAtMs: endsAt, sleepRemainingSec: minutes * 60, sleepFading: false, sleepEnded: false });
     sleepIntervalRef.current = window.setInterval(tickSleep, SLEEP_TICK_MS);
     sleepEndTimeoutRef.current = window.setTimeout(tickSleep, durationMs + 10);
@@ -999,9 +1001,9 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
   }), []);
 
   useEffect(() => {
-    updateMediaSessionMetadata(state.track);
+    updateMediaSessionMetadata(state.track, t);
     return () => { updateMediaSessionMetadata(null); };
-  }, [state.track]);
+  }, [state.track, t]);
 
   useEffect(() => {
     updateMediaSessionPlaybackState(state.playing ? 'playing' : state.phase === 'paused' || state.blocked ? 'paused' : 'none');

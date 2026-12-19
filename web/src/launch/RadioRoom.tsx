@@ -18,6 +18,7 @@ import { DEFAULT_LAUNCH_CONFIG, type FlagsSnapshot } from './flags';
 import { GuestSession } from './session';
 import { useTimelinePlayer, type SleepTimerMinutes } from './useTimelinePlayer';
 import { legalHref, type BootstrapConfig, type BootstrapSource } from './bootstrap';
+import { useI18n } from './i18n';
 import { LaunchFooter } from './Footer';
 import { RequestDrawer } from './RequestDrawer';
 import { LibraryDrawer } from './LibraryDrawer';
@@ -26,7 +27,7 @@ import { ReportDialog, type ReportTarget } from './ReportDialog';
 import { DebugPanel } from './DebugPanel';
 import { TrackLanding } from './TrackLanding';
 import { useLocalLibrary } from './localLibrary';
-import { buildTrackShareUrl, shareTrackLink } from './share';
+import { buildTrackShareUrl, shareOutcomeMessage, shareTrackLink } from './share';
 import { formatTime } from './format';
 
 type DrawerView = 'request' | 'library' | 'settings' | null;
@@ -72,7 +73,7 @@ interface LaunchDebug {
 
 interface ShareNote {
   tone: 'info' | 'error';
-  text: string;
+  outcome: 'shared' | 'copied' | 'failed';
   url?: string;
 }
 
@@ -95,6 +96,7 @@ export function RadioRoom({
   shareTrackParam = null,
   onDismissShareTrack,
 }: RadioRoomProps) {
+  const { t } = useI18n();
   const [drawer, setDrawer] = useState<DrawerView>(null);
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -154,10 +156,14 @@ export function RadioRoom({
     (window as unknown as { __launchDebug?: LaunchDebug }).__launchDebug = debug;
   }, [bootstrapSource, config, flagsSnapshot, entered, state, player, onRefreshFlags]);
 
+  // RadioRoom owns the tab title for the room (welcome / on-air); TrackLanding owns it for share links.
   useEffect(() => {
-    if (!entered) return;
-    document.title = state.track?.title ? `${state.track.title} — Midnight FM` : 'Midnight FM — The Quiet Frequency';
-  }, [entered, state.track?.title]);
+    if (!entered) {
+      if (shareTrackParam === null) document.title = t('Midnight FM — The Quiet Frequency');
+      return;
+    }
+    document.title = state.track?.title ? `${state.track.title} — Midnight FM` : t('Midnight FM — The Quiet Frequency');
+  }, [entered, state.track?.title, shareTrackParam, t]);
 
   // Close the overflow menu on outside press or Escape.
   useEffect(() => {
@@ -226,12 +232,12 @@ export function RadioRoom({
 
   const handleShareTrack = useCallback(async (target: { id: string; title: string }) => {
     const url = buildTrackShareUrl(config.web_origin, target.id);
-    const outcome = await shareTrackLink({ title: target.title, url });
+    const outcome = await shareTrackLink({ title: target.title, url, translate: t });
     if (outcome === 'cancelled') return;
-    if (outcome === 'shared') showShareNote({ tone: 'info', text: 'Shared.' });
-    else if (outcome === 'copied') showShareNote({ tone: 'info', text: 'Link copied.' });
-    else showShareNote({ tone: 'error', text: "Couldn't copy the link. Copy it here:", url });
-  }, [config.web_origin, showShareNote]);
+    if (outcome === 'shared') showShareNote({ tone: 'info', outcome: 'shared' });
+    else if (outcome === 'copied') showShareNote({ tone: 'info', outcome: 'copied' });
+    else showShareNote({ tone: 'error', outcome: 'failed', url });
+  }, [config.web_origin, showShareNote, t]);
 
   const track = state.track;
   const nextTitle = state.nextTrack?.title ?? null;
@@ -240,11 +246,13 @@ export function RadioRoom({
   const progressPct = Math.max(0, Math.min(100, Math.round(state.progress * 100)));
   const progressMax = Math.max(1, Math.round(state.durationSec || 0));
   const progressValue = Math.max(0, Math.min(progressMax, Math.round(state.positionSec || 0)));
-  const progressText = track ? `${elapsed} of ${durationLabel}, live progress` : 'Live progress unavailable';
+  const progressText = track
+    ? t('{time} of {total}, live progress', { time: elapsed, total: durationLabel })
+    : t('Live progress unavailable');
 
   const userPaused = !state.playing && state.phase === 'paused';
   const statusKey: 'paused' | 'backup' | 'live' = userPaused ? 'paused' : state.source === 'fallback' ? 'backup' : 'live';
-  const statusLabel = statusKey === 'paused' ? 'Paused' : statusKey === 'backup' ? 'Backup playlist' : 'Live';
+  const statusLabel = statusKey === 'paused' ? t('Paused') : statusKey === 'backup' ? t('Backup playlist') : t('Live');
   const liked = track ? localLibrary.isFavourite(track.id) : false;
   const showLanding = !entered && shareTrackParam !== null;
   const isOnAirNow = state.source === 'live' && track !== null && track.id === shareTrackParam;
@@ -254,11 +262,11 @@ export function RadioRoom({
       <div className="launch-welcome__copy">
         <span className="launch-rule" aria-hidden="true" />
         <h1 id="welcome-title" className="welcome__title launch-welcome__title">
-          <span className="welcome__title-quiet">Stay a little</span>
-          <span className="welcome__title-bright">longer.</span>
+          <span className="welcome__title-quiet">{t('Stay a little')}</span>
+          <span className="welcome__title-bright">{t('longer.')}</span>
         </h1>
         <p className="welcome__lede launch-welcome__lede">
-          An AI late-night station for the quiet hours. One song after another, made by machines.
+          {t('An AI late-night station for the quiet hours. One song after another, made by machines.')}
         </p>
 
         <div className="launch-welcome__entry">
@@ -273,35 +281,35 @@ export function RadioRoom({
               <Play size={24} fill="currentColor" strokeWidth={0} />
             </span>
             <span className="entry__text">
-              <span className="entry__label">{playbackEnabled ? 'Start listening' : 'Playback is paused'}</span>
+              <span className="entry__label">{playbackEnabled ? t('Start listening') : t('Playback is paused')}</span>
             </span>
           </button>
 
           <p className="launch-welcome__disclosure">
-            <span className="launch-ai-line" data-testid="ai-disclosure">AI-generated music</span>
+            <span className="launch-ai-line" data-testid="ai-disclosure">{t('AI-generated music')}</span>
             <span className="launch-dot" aria-hidden="true">·</span>
-            <a href={legalHref(config, 'privacy')}>Privacy</a>
+            <a href={legalHref(config, 'privacy')}>{t('Privacy')}</a>
             <span className="launch-dot" aria-hidden="true">·</span>
-            <a href={legalHref(config, 'terms')}>Terms</a>
+            <a href={legalHref(config, 'terms')}>{t('Terms')}</a>
           </p>
           {!playbackEnabled && (
-            <p className="launch-notice" role="status">The station is resting right now. Please come back soon.</p>
+            <p className="launch-notice" role="status">{t('The station is resting right now. Please come back soon.')}</p>
           )}
         </div>
 
         <div className="launch-welcome__secondary">
           {showRequest && (
             <button type="button" className="launch-secondary-link" onClick={() => setDrawer('request')}>
-              <MessageSquare size={14} strokeWidth={1.5} aria-hidden="true" /> Request a song
+              <MessageSquare size={14} strokeWidth={1.5} aria-hidden="true" /> {t('Request a song')}
             </button>
           )}
           {showLibrary && (
             <button type="button" className="launch-secondary-link" onClick={() => setDrawer('library')}>
-              <Library size={14} strokeWidth={1.5} aria-hidden="true" /> Browse the library
+              <Library size={14} strokeWidth={1.5} aria-hidden="true" /> {t('Browse the library')}
             </button>
           )}
         </div>
-        <p className="launch-welcome__privacy">No account needed · No name or email required</p>
+        <p className="launch-welcome__privacy">{t('No account needed · No name or email required')}</p>
       </div>
     </main>
   );
@@ -312,7 +320,7 @@ export function RadioRoom({
         <div className="launch-onair__topline">
           <span className={`onair__kicker${state.playing ? ' is-live' : ''}`} data-testid="onair-kicker">
             <span className="onair__kicker-dot" aria-hidden="true" />
-            ON AIR
+            {t('ON AIR')}
           </span>
           <span className="launch-topline__rule" aria-hidden="true" />
           <span className={`launch-status launch-status--${statusKey}`} data-testid="source-status" data-status={statusKey}>
@@ -324,11 +332,11 @@ export function RadioRoom({
           <>
             <h1 className="onair__title launch-track-title" data-testid="track-title">{track.title}</h1>
             {track.caption && <p className="onair__mood launch-track-caption" data-testid="track-caption">{track.caption}</p>}
-            <p className="launch-ai-line launch-ai-line--player" data-testid="ai-label">AI-generated music</p>
+            <p className="launch-ai-line launch-ai-line--player" data-testid="ai-label">{t('AI-generated music')}</p>
           </>
         ) : (
           <div className="launch-onair__loading">
-            <p className="launch-onair__loading-title">{state.error ? 'The signal is quiet.' : 'Tuning in…'}</p>
+            <p className="launch-onair__loading-title">{state.error ? t('The signal is quiet.') : t('Tuning in…')}</p>
           </div>
         )}
 
@@ -340,7 +348,7 @@ export function RadioRoom({
           className="launch-progress"
           data-testid="live-progress"
           role="progressbar"
-          aria-label="Live progress"
+          aria-label={t('Live progress')}
           aria-valuemin={0}
           aria-valuemax={progressMax}
           aria-valuenow={progressValue}
@@ -362,7 +370,7 @@ export function RadioRoom({
               className={`launch-icon-button${liked ? ' is-liked' : ''}`}
               onClick={() => { if (track) localLibrary.toggleFavourite(track); }}
               data-testid="favorite-toggle"
-              aria-label="Like current track"
+              aria-label={t('Like current track')}
               aria-pressed={liked}
               disabled={!track}
             >
@@ -373,7 +381,7 @@ export function RadioRoom({
               className="launch-icon-button"
               onClick={() => { if (track) void handleShareTrack({ id: track.id, title: track.title }); }}
               data-testid="share-button"
-              aria-label="Share current track"
+              aria-label={t('Share current track')}
               disabled={!track}
             >
               <Share2 size={18} strokeWidth={1.6} aria-hidden="true" />
@@ -383,7 +391,7 @@ export function RadioRoom({
                 type="button"
                 className="launch-icon-button"
                 data-testid="more-button"
-                aria-label="More controls"
+                aria-label={t('More controls')}
                 aria-haspopup="menu"
                 aria-expanded={moreOpen}
                 onClick={() => setMoreOpen((open) => !open)}
@@ -391,7 +399,7 @@ export function RadioRoom({
                 <MoreHorizontal size={19} strokeWidth={1.6} aria-hidden="true" />
               </button>
               {moreOpen && (
-                <div className="launch-more__menu" role="menu" aria-label="More controls" data-testid="more-menu">
+                <div className="launch-more__menu" role="menu" aria-label={t('More controls')} data-testid="more-menu">
                   {showReport && (
                     <button
                       type="button"
@@ -401,17 +409,17 @@ export function RadioRoom({
                       data-testid="report-button"
                       disabled={!track}
                     >
-                      <Flag size={14} strokeWidth={1.5} aria-hidden="true" /> Report
+                      <Flag size={14} strokeWidth={1.5} aria-hidden="true" /> {t('Report')}
                     </button>
                   )}
-                  <div className="launch-more__group" role="group" aria-label="Sleep timer">
-                    <span className="launch-more__label">Sleep timer</span>
+                  <div className="launch-more__group" role="group" aria-label={t('Sleep timer')}>
+                    <span className="launch-more__label">{t('Sleep timer')}</span>
                     {state.sleepRemainingSec !== null ? (
                       <span className="launch-more__status" data-testid="sleep-menu-status">
-                        Stops in {formatTime(state.sleepRemainingSec)}{state.sleepFading ? ' · fading out' : ''}
+                        {t(state.sleepFading ? 'Stops in {time} · fading out' : 'Stops in {time}', { time: formatTime(state.sleepRemainingSec) })}
                       </span>
                     ) : (
-                      <span className="launch-more__status">Fades out over the last 30 seconds.</span>
+                      <span className="launch-more__status">{t('Fades out over the last 30 seconds.')}</span>
                     )}
                     <div className="launch-more__sleep-options">
                       {SLEEP_OPTIONS.map((minutes) => (
@@ -423,7 +431,7 @@ export function RadioRoom({
                           data-testid={`sleep-${minutes}`}
                           onClick={() => { player.setSleepTimer(minutes); setMoreOpen(false); }}
                         >
-                          {minutes} min
+                          {t('{minutes} min', { minutes })}
                         </button>
                       ))}
                     </div>
@@ -435,7 +443,7 @@ export function RadioRoom({
                         data-testid="sleep-cancel-menu"
                         onClick={() => { player.cancelSleepTimer(); setMoreOpen(false); }}
                       >
-                        Cancel timer
+                        {t('Cancel timer')}
                       </button>
                     )}
                   </div>
@@ -449,7 +457,7 @@ export function RadioRoom({
             className="launch-play"
             onClick={() => player.togglePlay()}
             data-testid="play-toggle"
-            aria-label={state.playing ? 'Pause' : 'Play'}
+            aria-label={state.playing ? t('Pause') : t('Play')}
             disabled={!track && !state.error}
           >
             {state.playing
@@ -463,7 +471,7 @@ export function RadioRoom({
                 type="button"
                 className="launch-volume__mute"
                 onClick={() => player.toggleMute()}
-                aria-label={state.muted ? 'Unmute' : 'Mute'}
+                aria-label={state.muted ? t('Unmute') : t('Mute')}
                 data-testid="mute-toggle"
               >
                 {state.muted || state.volume === 0
@@ -479,7 +487,7 @@ export function RadioRoom({
                 step={0.01}
                 value={state.muted ? 0 : state.volume}
                 onChange={(event) => player.setVolume(Number(event.target.value))}
-                aria-label="Volume"
+                aria-label={t('Volume')}
               />
             </div>
           </div>
@@ -488,45 +496,45 @@ export function RadioRoom({
         <div className="launch-onair__status">
           {state.source === 'fallback' && (
             <p className="launch-notice launch-backup-notice" role="status" data-testid="backup-notice">
-              Live stream unavailable — playing our backup playlist. We&apos;ll switch back automatically.
+              {t("Live stream unavailable — playing our backup playlist. We'll switch back automatically.")}
             </p>
           )}
           <p className="launch-next" data-testid="next-track-label">
-            <span className="launch-next__label">Up next</span>
-            <span className="launch-next__title">{nextTitle ?? 'The next song is being chosen.'}</span>
+            <span className="launch-next__label">{t('Up next')}</span>
+            <span className="launch-next__title">{nextTitle ?? t('The next song is being chosen.')}</span>
           </p>
           {statusKey === 'paused' && !state.blocked && !state.error && !state.sleepEnded && (
-            <p className="launch-notice launch-paused-note" role="status" data-testid="paused-note">Play rejoins the live station.</p>
+            <p className="launch-notice launch-paused-note" role="status" data-testid="paused-note">{t('Play rejoins the live station.')}</p>
           )}
           {state.sleepRemainingSec !== null && (
             <div className="launch-sleep-status" data-testid="sleep-status" data-fading={state.sleepFading ? 'true' : 'false'}>
-              <span className="launch-sleep-status__label">Sleep timer</span>
+              <span className="launch-sleep-status__label">{t('Sleep timer')}</span>
               <span className="launch-sleep-status__time" data-testid="sleep-countdown">{formatTime(state.sleepRemainingSec)}</span>
-              {state.sleepFading && <span className="launch-sleep-status__fading">fading out</span>}
-              <button type="button" className="launch-text-link launch-sleep-status__cancel" data-testid="sleep-cancel" onClick={() => player.cancelSleepTimer()}>Cancel</button>
+              {state.sleepFading && <span className="launch-sleep-status__fading">{t('fading out')}</span>}
+              <button type="button" className="launch-text-link launch-sleep-status__cancel" data-testid="sleep-cancel" onClick={() => player.cancelSleepTimer()}>{t('Cancel')}</button>
             </div>
           )}
           {state.sleepEnded && (
             <p className="launch-notice launch-sleep-ended" role="status" data-testid="sleep-ended">
-              The sleep timer ended playback. Play rejoins the live station.
+              {t('The sleep timer ended playback. Play rejoins the live station.')}
             </p>
           )}
           {shareNote && (
             <p className={`launch-share-note${shareNote.tone === 'error' ? ' launch-share-note--error' : ''}`} role="status" data-testid="share-note">
-              {shareNote.text}{shareNote.url && <> <code data-testid="share-url">{shareNote.url}</code></>}
+              {shareOutcomeMessage(shareNote.outcome, t)}{shareNote.url && <> <code data-testid="share-url">{shareNote.url}</code></>}
             </p>
           )}
           {state.blocked && (
-            <p className="launch-notice" role="status">Press play to start listening.</p>
+            <p className="launch-notice" role="status">{t('Press play to start listening.')}</p>
           )}
           {state.error && (
             <p className="launch-notice launch-notice--error" role="alert">
-              {state.error}{' '}
-              <button type="button" className="launch-text-link" onClick={() => void player.retry()}>Try again</button>
+              {t(state.error)}{' '}
+              <button type="button" className="launch-text-link" onClick={() => void player.retry()}>{t('Try again')}</button>
             </p>
           )}
           {state.phase === 'buffering' && !state.error && (
-            <p className="launch-notice" role="status">Buffering…</p>
+            <p className="launch-notice" role="status">{t('Buffering…')}</p>
           )}
         </div>
 
@@ -534,12 +542,12 @@ export function RadioRoom({
           <div className="launch-actions">
             {showRequest && (
               <button type="button" className="launch-action" data-testid="request-open" onClick={() => setDrawer('request')}>
-                <MessageSquare size={14} strokeWidth={1.5} aria-hidden="true" /> Request a song
+                <MessageSquare size={14} strokeWidth={1.5} aria-hidden="true" /> {t('Request a song')}
               </button>
             )}
             {showLibrary && (
               <button type="button" className="launch-action" data-testid="library-open" onClick={() => setDrawer('library')}>
-                <Library size={14} strokeWidth={1.5} aria-hidden="true" /> Library
+                <Library size={14} strokeWidth={1.5} aria-hidden="true" /> {t('Library')}
               </button>
             )}
           </div>
@@ -565,20 +573,20 @@ export function RadioRoom({
       <NightAtmosphere stage={entered ? 'onair' : 'welcome'} drawerOpen={drawer !== null} />
 
       <header className="launch-masthead">
-        <a className="wordmark launch-wordmark" href="/" aria-label="Midnight FM — home">
+        <a className="wordmark launch-wordmark" href="/" aria-label={t('Midnight FM — home')}>
           <span className="wordmark__name">MIDNIGHT <span className="wordmark__fm">FM</span></span>
-          <span className="wordmark__tagline">A RADIO FOR THE HOURS BETWEEN</span>
+          <span className="wordmark__tagline">{t('A RADIO FOR THE HOURS BETWEEN')}</span>
         </a>
         <div className="launch-masthead__tools">
           <button
             type="button"
             className="launch-header-button"
             onClick={() => setDrawer('settings')}
-            aria-label="Open settings"
+            aria-label={t('Open settings')}
             data-testid="settings-button"
           >
             <Settings size={15} strokeWidth={1.5} aria-hidden="true" />
-            <span>Settings</span>
+            <span>{t('Settings')}</span>
           </button>
         </div>
       </header>

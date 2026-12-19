@@ -109,8 +109,8 @@ void main() {
       expect(b.apiOrigin.toString(), 'https://radio-api.lodejs.org');
       expect(b.cdnOrigin.toString(), 'https://radio-cdn.lodejs.org');
       expect(b.webOrigin.toString(), 'https://radio.lodejs.org');
-      expect(b.privacyUrl.toString(), 'https://radio.lodejs.org/privacy');
-      expect(b.termsUrl.toString(), 'https://radio.lodejs.org/terms');
+      expect(b.privacyPolicyUrl.toString(), 'https://radio.lodejs.org/privacy');
+      expect(b.termsOfUseUrl.toString(), 'https://radio.lodejs.org/terms');
       expect(b.supportEmail, 'radio-support@lodejs.org');
       expect(b.minSupportedVersion, '1.0.0');
       expect(b.latestVersion, '1.0.0');
@@ -223,8 +223,8 @@ void main() {
         expect(b.apiOrigin, env.apiOrigin);
         expect(b.cdnOrigin, env.cdnOrigin);
         expect(b.webOrigin, env.webOrigin);
-        expect(b.privacyUrl.toString(), 'http://127.0.0.1:3320/privacy');
-        expect(b.termsUrl.toString(), 'http://127.0.0.1:3320/terms');
+        expect(b.privacyPolicyUrl.toString(), 'http://127.0.0.1:3320/privacy');
+        expect(b.termsOfUseUrl.toString(), 'http://127.0.0.1:3320/terms');
         expect(b.supportEmail, 'radio-support@lodejs.org');
         expect(b.maintenanceEnabled, isFalse);
         expect(
@@ -279,7 +279,7 @@ void main() {
         final LaunchBootstrap? cached = await LaunchBootstrapStore().read();
         expect(cached, isNotNull);
         expect(cached!.apiOrigin.toString(), 'http://10.0.0.5:3300');
-        expect(cached.privacyUrl.toString(), 'http://10.0.0.5:3320/privacy');
+        expect(cached.privacyPolicyUrl.toString(), 'http://10.0.0.5:3320/privacy');
       },
     );
 

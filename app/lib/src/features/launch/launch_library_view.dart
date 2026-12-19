@@ -10,6 +10,7 @@ import '../../core/launch/local_library.dart';
 import '../../core/launch/timeline_math.dart';
 import '../../core/session/uuid_v4.dart';
 import '../../design_system/design_system.dart';
+import '../../i18n/app_localizations.dart';
 import 'launch_keys.dart';
 
 enum _LibraryTab { songbook, liked, recent }
@@ -111,6 +112,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
   Future<void> _load({required bool refresh}) async {
     final int generation = ++_generation;
     final String query = _search.text.trim();
+    final AppLocalizations l10n = AppLocalizations.of(context);
     if (refresh && mounted) {
       setState(() {
         _loading = _items.isEmpty;
@@ -148,14 +150,16 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
       setState(() {
         _loading = false;
         _loadingMore = false;
-        _error = _errorCopy(error);
+        _error = _errorCopy(l10n, error);
       });
     } catch (_) {
       if (!mounted || generation != _generation) return;
       setState(() {
         _loading = false;
         _loadingMore = false;
-        _error = "The library couldn't be loaded. Please try again.";
+        _error = l10n.t(
+          "The library couldn't be loaded. Please try again.",
+        );
       });
     }
   }
@@ -194,25 +198,42 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
     }
   }
 
-  String _errorCopy(LaunchApiException error) {
+  String _errorCopy(AppLocalizations l10n, LaunchApiException error) {
     if (error.isNetwork) {
-      return "Couldn't reach the station. Check your connection and try again.";
+      return l10n.t(
+        "Couldn't reach the station. Check your connection and try again.",
+      );
     }
     if (error.isFeatureDisabled || error.statusCode == 403) {
-      return 'The songbook is closed for now. Please check back soon.';
+      return l10n.t(
+        'The songbook is closed for now. Please check back soon.',
+      );
     }
     if (error.isMaintenance || error.statusCode == 503) {
-      return 'The station is taking a short break. Please try again soon.';
+      return l10n.t(
+        'The station is taking a short break. Please try again soon.',
+      );
     }
-    return "The library couldn't be loaded. Please try again.";
+    return l10n.t("The library couldn't be loaded. Please try again.");
   }
 
-  String _countLabel() {
-    if (_loading && _items.isEmpty) return 'Loading the songbook…';
+  String _countLabel(AppLocalizations l10n) {
+    if (_loading && _items.isEmpty) return l10n.t('Loading the songbook…');
     final String query = _search.text.trim();
-    final String noun = _total == 1 ? 'song' : 'songs';
-    if (query.isEmpty) return '$_total $noun in rotation';
-    return '$_total $noun found';
+    if (query.isEmpty) {
+      return _total == 1
+          ? l10n.t(
+              '{count} song in rotation',
+              <String, Object?>{'count': _total},
+            )
+          : l10n.t(
+              '{count} songs in rotation',
+              <String, Object?>{'count': _total},
+            );
+    }
+    return _total == 1
+        ? l10n.t('{count} song found', <String, Object?>{'count': _total})
+        : l10n.t('{count} songs found', <String, Object?>{'count': _total});
   }
 
   Future<void> _toggleFavourite(LibraryTrack track) async {
@@ -226,6 +247,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
         _requests[track.id] ?? const _RowRequestState();
     if (current.busy) return;
     final String key = current.idempotencyKey ?? generateUuidV4();
+    final AppLocalizations l10n = AppLocalizations.of(context);
     setState(() {
       _requests[track.id] = _RowRequestState(busy: true, idempotencyKey: key);
     });
@@ -255,14 +277,18 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
       if (!mounted) return;
       if (!result.isSuccessOutcome) {
         setState(() {
-          _requests[track.id] = const _RowRequestState(
-            error: "That track couldn't be added right now. Please try again.",
+          _requests[track.id] = _RowRequestState(
+            error: l10n.t(
+              "That track couldn't be added right now. Please try again.",
+            ),
           );
         });
         return;
       }
       setState(() {
-        _requests[track.id] = _RowRequestState(message: _successCopy(result));
+        _requests[track.id] = _RowRequestState(
+          message: _successCopy(l10n, result),
+        );
       });
     } on LaunchApiException catch (error) {
       if (!mounted) return;
@@ -278,7 +304,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
           error.isNetwork || error.statusCode >= 500 || error.isUnauthorized;
       setState(() {
         _requests[track.id] = _RowRequestState(
-          error: _requestErrorCopy(error),
+          error: _requestErrorCopy(l10n, error),
           idempotencyKey: retryable ? key : null,
         );
       });
@@ -286,66 +312,91 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
       if (!mounted) return;
       setState(() {
         _requests[track.id] = _RowRequestState(
-          error:
-              "Couldn't reach the station. Check your connection and try again.",
+          error: l10n.t(
+            "Couldn't reach the station. Check your connection and try again.",
+          ),
           idempotencyKey: key,
         );
       });
     }
   }
 
-  String _requestErrorCopy(LaunchApiException error) {
+  String _requestErrorCopy(AppLocalizations l10n, LaunchApiException error) {
     if (error.code == 'TRACK_NOT_FOUND' || error.statusCode == 404) {
-      return "This track isn't available right now.";
+      return l10n.t("This track isn't available right now.");
     }
     if (error.isNetwork) {
-      return "Couldn't reach the station. Check your connection and try again.";
+      return l10n.t(
+        "Couldn't reach the station. Check your connection and try again.",
+      );
     }
     if (error.isRateLimited ||
         error.code == 'IP_RATE_LIMITED' ||
         error.code == 'TOKEN_TEXT_QUOTA_EXHAUSTED' ||
         error.code == 'SESSION_RATE_LIMITED') {
-      return 'This connection has reached its limit for today. Please try again tomorrow.';
+      return l10n.t(
+        'This connection has reached its limit for today. Please try again tomorrow.',
+      );
     }
     if (error.isFeatureDisabled || error.statusCode == 403) {
-      return "Requests aren't available right now. Please try again later.";
+      return l10n.t(
+        "Requests aren't available right now. Please try again later.",
+      );
     }
     if (error.isMaintenance || error.statusCode == 503) {
-      return 'The station is taking a short break. Please try again soon.';
+      return l10n.t(
+        'The station is taking a short break. Please try again soon.',
+      );
     }
-    return 'The station had trouble with that request. Please try again.';
+    return l10n.t(
+      'The station had trouble with that request. Please try again.',
+    );
   }
 
-  String _successCopy(SongRequestResult result) {
+  String _successCopy(AppLocalizations l10n, SongRequestResult result) {
     final int? position = result.effectiveQueuePosition;
     final int? eta = result.effectiveEtaSeconds;
     final List<String> parts = <String>[
-      'Requested',
+      l10n.t('Requested'),
       if (position != null)
-        position == 1 ? 'Next in line' : '#$position in line',
-      if (eta != null) 'about ${_humanEta(eta)}',
+        position == 1
+            ? l10n.t('Next in line')
+            : l10n.t(
+                '#{position} in line',
+                <String, Object?>{'position': position},
+              ),
+      if (eta != null)
+        l10n.t('about {eta}', <String, Object?>{'eta': _humanEta(l10n, eta)}),
     ];
     return parts.length == 1
-        ? 'Requested — added to the show.'
+        ? l10n.t('Requested — added to the show.')
         : '${parts.join(' · ')}.';
   }
 
-  String _humanEta(int seconds) {
+  String _humanEta(AppLocalizations l10n, int seconds) {
     if (seconds < 60) {
-      return '$seconds second${seconds == 1 ? '' : 's'}';
+      return seconds == 1
+          ? l10n.t('{seconds} second', <String, Object?>{'seconds': seconds})
+          : l10n.t('{seconds} seconds', <String, Object?>{'seconds': seconds});
     }
     if (seconds < 3600) {
       final int minutes = (seconds / 60).round().clamp(1, 59);
-      return '$minutes min';
+      return l10n.t('{minutes} min', <String, Object?>{'minutes': minutes});
     }
     final int hours = seconds ~/ 3600;
     final int minutes = ((seconds % 3600) / 60).round();
-    return minutes == 0 ? '$hours hr' : '$hours hr $minutes min';
+    return minutes == 0
+        ? l10n.t('{hours} hr', <String, Object?>{'hours': hours})
+        : l10n.t(
+            '{hours} hr {minutes} min',
+            <String, Object?>{'hours': hours, 'minutes': minutes},
+          );
   }
 
   @override
   Widget build(BuildContext context) {
     final RadioPalette palette = context.radioPalette;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final LaunchFlags flags = ref.watch(launchFlagsProvider);
     final LocalLibraryState local = ref.watch(localLibraryControllerProvider);
     final bool canReport = flags.reportAvailable && widget.onReport != null;
@@ -361,7 +412,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                'The songbook.',
+                l10n.t('The songbook.'),
                 style: RadioTypography.displayL.copyWith(
                   color: palette.text,
                   fontSize: 34,
@@ -370,7 +421,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Every song here is made with AI.',
+                l10n.t('Every song here is made with AI.'),
                 style: RadioTypography.bodySmall.copyWith(
                   color: palette.text.withValues(alpha: 0.74),
                   height: 1.55,
@@ -386,13 +437,13 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
               ),
               if (_tab == _LibraryTab.songbook) ...<Widget>[
                 const SizedBox(height: 14),
-                _buildSearchField(palette),
+                _buildSearchField(palette, l10n),
                 const SizedBox(height: 12),
                 Row(
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        _countLabel(),
+                        _countLabel(l10n),
                         key: LaunchKeys.libraryCount,
                         style: RadioTypography.mono.copyWith(
                           fontSize: 11.5,
@@ -416,8 +467,16 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
                 const SizedBox(height: 10),
                 Text(
                   _tab == _LibraryTab.liked
-                      ? '${local.favourites.length} liked · saved on this device only'
-                      : '${local.recent.length} recent · saved on this device only',
+                      ? l10n.t(
+                          '{count} liked · saved on this device only',
+                          <String, Object?>{
+                            'count': local.favourites.length,
+                          },
+                        )
+                      : l10n.t(
+                          '{count} recent · saved on this device only',
+                          <String, Object?>{'count': local.recent.length},
+                        ),
                   key: LaunchKeys.libraryLocalNote,
                   style: RadioTypography.mono.copyWith(
                     fontSize: 11.5,
@@ -436,15 +495,15 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
                   color: palette.signal,
                   backgroundColor: palette.raised,
                   displacement: 24,
-                  child: _buildList(palette, canReport, canRequest, local),
+                  child: _buildList(palette, canReport, canRequest, local, l10n),
                 )
-              : _buildLocalList(palette, canReport, canRequest, local),
+              : _buildLocalList(palette, canReport, canRequest, local, l10n),
         ),
       ],
     );
   }
 
-  Widget _buildSearchField(RadioPalette palette) {
+  Widget _buildSearchField(RadioPalette palette, AppLocalizations l10n) {
     return Container(
       height: 48,
       decoration: BoxDecoration(
@@ -472,7 +531,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
               ),
               cursorColor: palette.signal,
               decoration: InputDecoration(
-                hintText: 'Search titles, moods, or tags',
+                hintText: l10n.t('Search titles, moods, or tags'),
                 hintStyle: RadioTypography.body.copyWith(
                   color: palette.muted.withValues(alpha: 0.75),
                   fontSize: 14.5,
@@ -483,7 +542,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
           if (_search.text.isNotEmpty)
             Semantics(
               button: true,
-              label: 'Clear search',
+              label: l10n.t('Clear search'),
               child: InkWell(
                 key: LaunchKeys.librarySearchClear,
                 onTap: _clearSearch,
@@ -510,6 +569,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
     bool canReport,
     bool canRequest,
     LocalLibraryState local,
+    AppLocalizations l10n,
   ) {
     if (_loading && _items.isEmpty) {
       return ListView(
@@ -531,7 +591,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
                   ),
                   const SizedBox(height: 14),
                   Text(
-                    'Loading the songbook…',
+                    l10n.t('Loading the songbook…'),
                     style: RadioTypography.bodySmall.copyWith(
                       color: palette.muted,
                     ),
@@ -554,7 +614,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                "We couldn't open the library.",
+                l10n.t("We couldn't open the library."),
                 style: RadioTypography.titleM.copyWith(
                   color: palette.text,
                   fontSize: 26,
@@ -572,7 +632,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
                 constraints: const BoxConstraints(maxWidth: 200),
                 child: PrimaryPillButton(
                   key: LaunchKeys.libraryRetryButton,
-                  label: 'Try again',
+                  label: l10n.t('Try again'),
                   height: 48,
                   onPressed: () => _load(refresh: true),
                 ),
@@ -601,14 +661,17 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
               ),
               const SizedBox(height: 18),
               Text(
-                'Nothing on this shelf yet.',
+                l10n.t('Nothing on this shelf yet.'),
                 style: RadioTypography.titleM.copyWith(color: palette.text),
               ),
               const SizedBox(height: 8),
               Text(
                 _search.text.trim().isEmpty
-                    ? 'Nothing in the songbook yet. Check back soon.'
-                    : 'No songs match “${_search.text.trim()}”. Try a mood, a title, or clear the search.',
+                    ? l10n.t('Nothing in the songbook yet. Check back soon.')
+                    : l10n.t(
+                        'No songs match “{query}”. Try a mood, a title, or clear the search.',
+                        <String, Object?>{'query': _search.text.trim()},
+                      ),
                 textAlign: TextAlign.center,
                 style: RadioTypography.bodySmall.copyWith(
                   color: palette.muted,
@@ -623,7 +686,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
                     foregroundColor: palette.signalInk,
                   ),
                   child: Text(
-                    'Clear search',
+                    l10n.t('Clear search'),
                     style: RadioTypography.caption.copyWith(
                       color: palette.signalInk,
                       decoration: TextDecoration.underline,
@@ -648,7 +711,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
       itemCount: _items.length + (showFooter ? 1 : 0),
       itemBuilder: (BuildContext context, int index) {
         if (index >= _items.length) {
-          return _buildFooter(palette);
+          return _buildFooter(palette, l10n);
         }
         final LibraryTrack track = _items[index];
         return _buildRow(
@@ -667,6 +730,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
     bool canReport,
     bool canRequest,
     LocalLibraryState local,
+    AppLocalizations l10n,
   ) {
     final List<SavedTrack> saved = _tab == _LibraryTab.liked
         ? local.favourites
@@ -680,15 +744,19 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
             children: <Widget>[
               Text(
                 _tab == _LibraryTab.liked
-                    ? 'No liked songs yet.'
-                    : 'Nothing played yet.',
+                    ? l10n.t('No liked songs yet.')
+                    : l10n.t('Nothing played yet.'),
                 style: RadioTypography.titleM.copyWith(color: palette.text),
               ),
               const SizedBox(height: 8),
               Text(
                 _tab == _LibraryTab.liked
-                    ? 'Tap the heart on a track to save it on this device.'
-                    : 'Tracks show up here after they start playing. Saved on this device only.',
+                    ? l10n.t(
+                        'Tap the heart on a track to save it on this device.',
+                      )
+                    : l10n.t(
+                        'Tracks show up here after they start playing. Saved on this device only.',
+                      ),
                 textAlign: TextAlign.center,
                 style: RadioTypography.bodySmall.copyWith(
                   color: palette.muted,
@@ -742,7 +810,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
     );
   }
 
-  Widget _buildFooter(RadioPalette palette) {
+  Widget _buildFooter(RadioPalette palette, AppLocalizations l10n) {
     if (_loadingMore) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 20),
@@ -766,7 +834,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
             onPressed: _loadMore,
             style: TextButton.styleFrom(foregroundColor: palette.signalInk),
             child: Text(
-              "Couldn't load more · Try again",
+              l10n.t("Couldn't load more · Try again"),
               style: RadioTypography.caption.copyWith(color: palette.signalInk),
             ),
           ),
@@ -782,7 +850,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
             onPressed: _loadMore,
             style: TextButton.styleFrom(foregroundColor: palette.signalInk),
             child: Text(
-              'Load more tracks',
+              l10n.t('Load more tracks'),
               style: RadioTypography.caption.copyWith(color: palette.signalInk),
             ),
           ),
@@ -810,25 +878,32 @@ class _LibraryTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return Row(
       children: <Widget>[
         _LibraryTabButton(
           key: LaunchKeys.libraryTabSongbook,
-          label: 'Songbook',
+          label: l10n.t('Songbook'),
           selected: tab == _LibraryTab.songbook,
           palette: palette,
           onTap: () => onChanged(_LibraryTab.songbook),
         ),
         _LibraryTabButton(
           key: LaunchKeys.libraryTabLiked,
-          label: 'Liked $likedCount',
+          label: l10n.t(
+            'Liked {count}',
+            <String, Object?>{'count': likedCount},
+          ),
           selected: tab == _LibraryTab.liked,
           palette: palette,
           onTap: () => onChanged(_LibraryTab.liked),
         ),
         _LibraryTabButton(
           key: LaunchKeys.libraryTabRecent,
-          label: 'Recent $recentCount',
+          label: l10n.t(
+            'Recent {count}',
+            <String, Object?>{'count': recentCount},
+          ),
           selected: tab == _LibraryTab.recent,
           palette: palette,
           onTap: () => onChanged(_LibraryTab.recent),
@@ -920,6 +995,7 @@ class _LibraryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final String? voice = _humanizeVoice(track.vocalStyle);
     final String meta = <String>[
       formatTimelineTime(track.durationSec),
@@ -988,7 +1064,10 @@ class _LibraryRow extends StatelessWidget {
                     Semantics(
                       button: true,
                       enabled: canRequest && onRequest != null && !requestBusy,
-                      label: 'Request ${track.title}',
+                      label: l10n.t(
+                        'Request {title}',
+                        <String, Object?>{'title': track.title},
+                      ),
                       child: ExcludeSemantics(
                         child: TextButton(
                           key: LaunchKeys.libraryRequest(track.id),
@@ -1004,7 +1083,9 @@ class _LibraryRow extends StatelessWidget {
                             tapTargetSize: MaterialTapTargetSize.padded,
                           ),
                           child: Text(
-                            requestBusy ? 'Requesting…' : 'Request',
+                            requestBusy
+                                ? l10n.t('Requesting…')
+                                : l10n.t('Request'),
                             style: RadioTypography.caption.copyWith(
                               color: requestBusy
                                   ? palette.muted
@@ -1021,8 +1102,14 @@ class _LibraryRow extends StatelessWidget {
                       button: true,
                       toggled: isFavourite,
                       label: isFavourite
-                          ? 'Remove ${track.title} from Liked'
-                          : 'Save ${track.title} to Liked',
+                          ? l10n.t(
+                              'Remove {title} from Liked',
+                              <String, Object?>{'title': track.title},
+                            )
+                          : l10n.t(
+                              'Save {title} to Liked',
+                              <String, Object?>{'title': track.title},
+                            ),
                       child: ExcludeSemantics(
                         child: InkWell(
                           key: LaunchKeys.libraryFavourite(track.id),
@@ -1046,7 +1133,10 @@ class _LibraryRow extends StatelessWidget {
                     if (canReport && onReport != null)
                       PopupMenuButton<_RowAction>(
                         key: LaunchKeys.libraryRowMore(track.id),
-                        tooltip: 'More options for ${track.title}',
+                        tooltip: l10n.t(
+                          'More options for {title}',
+                          <String, Object?>{'title': track.title},
+                        ),
                         padding: EdgeInsets.zero,
                         color: palette.raised,
                         onSelected: (_RowAction action) {
@@ -1058,7 +1148,7 @@ class _LibraryRow extends StatelessWidget {
                                 key: LaunchKeys.libraryReport(track.id),
                                 value: _RowAction.report,
                                 child: Text(
-                                  'Report',
+                                  l10n.t('Report'),
                                   style: RadioTypography.body.copyWith(
                                     color: palette.text,
                                   ),

@@ -10,6 +10,7 @@ import {
   type ReportReceipt,
 } from './api';
 import { shortReference } from './format';
+import { interpolateNodes, useI18n } from './i18n';
 
 export interface ReportTarget {
   trackId?: string;
@@ -17,6 +18,7 @@ export interface ReportTarget {
   title: string;
 }
 
+/** English source keys for each structured report reason. */
 export const REASON_LABELS: Record<ReportReason, string> = {
   copyright: 'Copyright infringement',
   sexual_content: 'Sexual content',
@@ -34,10 +36,11 @@ interface ReportDialogProps {
 }
 
 export function ReportDialog({ apiOrigin, target, onClose, onApiError }: ReportDialogProps) {
+  const { t } = useI18n();
   const [reason, setReason] = useState<ReportReason | ''>('');
   const [details, setDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown | null>(null);
   const [receipt, setReceipt] = useState<ReportReceipt | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocus = useRef<Element | null>(null);
@@ -71,7 +74,7 @@ export function ReportDialog({ apiOrigin, target, onClose, onApiError }: ReportD
       const result = await submitReport(apiOrigin, payload);
       setReceipt(result);
     } catch (cause) {
-      setError(friendlyErrorCopy(cause));
+      setError(cause);
       if (shouldRefreshFlagsFor(cause)) onApiError?.();
     } finally {
       setSubmitting(false);
@@ -91,7 +94,7 @@ export function ReportDialog({ apiOrigin, target, onClose, onApiError }: ReportD
         data-testid="report-dialog"
       >
         <div className="launch-dialog__top">
-          <button type="button" className="launch-dialog__close" onClick={onClose} aria-label="Close report dialog">
+          <button type="button" className="launch-dialog__close" onClick={onClose} aria-label={t('Close report dialog')}>
             <X size={16} strokeWidth={1.4} aria-hidden="true" />
           </button>
         </div>
@@ -99,21 +102,23 @@ export function ReportDialog({ apiOrigin, target, onClose, onApiError }: ReportD
         {receipt ? (
           <div className="launch-report-success" data-testid="report-success" role="status">
             <span className="launch-report-success__icon" aria-hidden="true"><Check size={18} strokeWidth={1.5} /></span>
-            <h2 id="report-dialog-title">Thanks — we&apos;ll take a look.</h2>
-            <p>If it breaks our rules, we&apos;ll remove it from the station.</p>
-            <p className="launch-report-success__ref">Reference <code data-testid="report-reference">{shortReference(receipt.id)}</code></p>
+            <h2 id="report-dialog-title">{t("Thanks — we'll take a look.")}</h2>
+            <p>{t("If it breaks our rules, we'll remove it from the station.")}</p>
+            <p className="launch-report-success__ref">{t('Reference')} <code data-testid="report-reference">{shortReference(receipt.id)}</code></p>
             <button type="button" className="launch-btn launch-btn--primary" onClick={onClose} data-testid="report-close">
-              Back to listening
+              {t('Back to listening')}
             </button>
           </div>
         ) : (
           <form className="launch-report-form" onSubmit={(event) => void handleSubmit(event)} noValidate>
-            <h2 id="report-dialog-title" className="launch-dialog__title">Report this track</h2>
+            <h2 id="report-dialog-title" className="launch-dialog__title">{t('Report this track')}</h2>
             <p className="launch-dialog__intro">
-              You&apos;re reporting <span className="launch-dialog__target">{target.title}</span>. Tell us what&apos;s wrong.
+              {interpolateNodes(t("You're reporting {title}. Tell us what's wrong."), {
+                title: <span className="launch-dialog__target">{target.title}</span>,
+              })}
             </p>
             <label className="launch-field">
-              <span className="field-label">Reason</span>
+              <span className="field-label">{t('Reason')}</span>
               <select
                 className="night-select launch-select"
                 value={reason}
@@ -121,28 +126,28 @@ export function ReportDialog({ apiOrigin, target, onClose, onApiError }: ReportD
                 data-testid="report-reason"
                 required
               >
-                <option value="" disabled>Choose a reason</option>
+                <option value="" disabled>{t('Choose a reason')}</option>
                 {REPORT_REASONS.map((item) => (
-                  <option key={item} value={item}>{REASON_LABELS[item]}</option>
+                  <option key={item} value={item}>{t(REASON_LABELS[item])}</option>
                 ))}
               </select>
             </label>
             <label className="launch-field">
-              <span className="field-label">Details <span className="launch-field__optional">optional</span></span>
+              <span className="field-label">{t('Details')} <span className="launch-field__optional">{t('optional')}</span></span>
               <textarea
                 className="request-textarea launch-textarea"
                 value={details}
                 onChange={(event) => setDetails(event.target.value.slice(0, 1000))}
-                placeholder="Tell us what's wrong — including if this imitates a real artist or person."
+                placeholder={t("Tell us what's wrong — including if this imitates a real artist or person.")}
                 rows={4}
                 maxLength={1000}
                 data-testid="report-details"
               />
               <span className="launch-char-count">{details.length} / 1000</span>
             </label>
-            {error && <p className="launch-error" role="alert" data-testid="report-error">{error}</p>}
+            {error !== null && <p className="launch-error" role="alert" data-testid="report-error">{friendlyErrorCopy(error, t)}</p>}
             <div className="launch-dialog__actions">
-              <button type="button" className="launch-btn launch-btn--quiet" onClick={onClose}>Cancel</button>
+              <button type="button" className="launch-btn launch-btn--quiet" onClick={onClose}>{t('Cancel')}</button>
               <button
                 type="submit"
                 className="launch-btn launch-btn--primary"
@@ -150,7 +155,7 @@ export function ReportDialog({ apiOrigin, target, onClose, onApiError }: ReportD
                 data-testid="report-submit"
               >
                 {submitting && <LoaderCircle className="launch-spin" size={14} aria-hidden="true" />}
-                {submitting ? 'Sending…' : 'Send report'}
+                {submitting ? t('Sending…') : t('Send report')}
               </button>
             </div>
           </form>

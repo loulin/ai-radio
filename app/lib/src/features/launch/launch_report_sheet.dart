@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/launch/guest_session.dart';
 import '../../core/launch/launch_api.dart';
 import '../../design_system/design_system.dart';
+import '../../i18n/app_localizations.dart';
 import 'launch_keys.dart';
 
 class ReportReasonOption {
@@ -80,6 +81,7 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
   Future<void> _submit() async {
     final String? reason = _reason;
     if (reason == null || _submitting) return;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     setState(() {
       _submitting = true;
       _error = null;
@@ -119,30 +121,37 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = _reportErrorCopy(error);
+        _error = _reportErrorCopy(l10n, error);
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = "We couldn't send your report. Please try again.";
+        _error = l10n.t(
+          "We couldn't send your report. Please try again.",
+        );
       });
     }
   }
 
-  String _reportErrorCopy(LaunchApiException error) {
+  String _reportErrorCopy(AppLocalizations l10n, LaunchApiException error) {
     if (error.isNetwork) {
-      return "Couldn't reach the station. Check your connection and try again.";
+      return l10n.t(
+        "Couldn't reach the station. Check your connection and try again.",
+      );
     }
     if (error.isRateLimited) {
-      return 'Too many reports from this connection today. Please try again tomorrow.';
+      return l10n.t(
+        'Too many reports from this connection today. Please try again tomorrow.',
+      );
     }
-    return "We couldn't send your report. Please try again.";
+    return l10n.t("We couldn't send your report. Please try again.");
   }
 
   @override
   Widget build(BuildContext context) {
     final RadioPalette palette = context.radioPalette;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final double keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     return Padding(
       padding: EdgeInsets.only(bottom: keyboardInset),
@@ -178,7 +187,7 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        'Report this track',
+                        l10n.t('Report this track'),
                         style: RadioTypography.titleM.copyWith(
                           color: palette.text,
                           fontSize: 24,
@@ -188,12 +197,15 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
                     LineIconButton(
                       key: LaunchKeys.reportCloseButton,
                       icon: RadioGlyph.close,
-                      label: 'Close report',
+                      label: l10n.t('Close report'),
                       onPressed: () => Navigator.of(context).maybePop(),
                     ),
                   ],
                 ),
-                if (_success) _buildSuccess(palette) else _buildForm(palette),
+                if (_success)
+                  _buildSuccess(palette, l10n)
+                else
+                  _buildForm(palette, l10n),
               ],
             ),
           ),
@@ -202,20 +214,23 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
     );
   }
 
-  Widget _buildForm(RadioPalette palette) {
+  Widget _buildForm(RadioPalette palette, AppLocalizations l10n) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         const SizedBox(height: 6),
         Text(
-          'Reporting: ${widget.subjectLabel}',
+          l10n.t(
+            'Reporting: {subject}',
+            <String, Object?>{'subject': widget.subjectLabel},
+          ),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: RadioTypography.bodySmall.copyWith(color: palette.muted),
         ),
         const SizedBox(height: 18),
         Text(
-          'Reason',
+          l10n.t('Reason'),
           style: RadioTypography.caption.copyWith(
             color: palette.muted,
             fontSize: 12,
@@ -225,7 +240,7 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
         for (final ReportReasonOption option in launchReportReasons)
           _ReasonRow(
             key: LaunchKeys.reportReason(option.code),
-            label: option.label,
+            label: l10n.t(option.label),
             selected: _reason == option.code,
             palette: palette,
             onTap: _submitting
@@ -237,7 +252,7 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
           ),
         const SizedBox(height: 16),
         Text(
-          'Details (optional)',
+          l10n.t('Details (optional)'),
           style: RadioTypography.caption.copyWith(
             color: palette.muted,
             fontSize: 12,
@@ -260,8 +275,9 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
             style: RadioTypography.body.copyWith(color: palette.text),
             cursorColor: palette.signal,
             decoration: InputDecoration(
-              hintText:
-                  "Tell us what's wrong — including if this imitates a real artist or person.",
+              hintText: l10n.t(
+                "Tell us what's wrong — including if this imitates a real artist or person.",
+              ),
               hintStyle: RadioTypography.body.copyWith(
                 color: palette.muted.withValues(alpha: 0.8),
               ),
@@ -282,33 +298,33 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
         const SizedBox(height: 16),
         PrimaryPillButton(
           key: LaunchKeys.reportSubmitButton,
-          label: 'Submit report',
-          loadingLabel: 'Sending report…',
+          label: l10n.t('Submit report'),
+          loadingLabel: l10n.t('Sending report…'),
           isLoading: _submitting,
           onPressed: _reason == null || _submitting ? null : _submit,
         ),
         const SizedBox(height: 12),
         Text(
-          'Reports help us keep the station safe.',
+          l10n.t('Reports help us keep the station safe.'),
           style: RadioTypography.caption.copyWith(color: palette.muted),
         ),
       ],
     );
   }
 
-  Widget _buildSuccess(RadioPalette palette) {
+  Widget _buildSuccess(RadioPalette palette, AppLocalizations l10n) {
     return Column(
       key: LaunchKeys.reportSuccess,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         const SizedBox(height: 22),
         Text(
-          "Thanks — we'll take a look.",
+          l10n.t("Thanks — we'll take a look."),
           style: RadioTypography.titleM.copyWith(color: palette.text),
         ),
         const SizedBox(height: 10),
         Text(
-          "If it breaks our rules, we'll remove it from the station.",
+          l10n.t("If it breaks our rules, we'll remove it from the station."),
           style: RadioTypography.bodySmall.copyWith(
             color: palette.text.withValues(alpha: 0.82),
             height: 1.65,
@@ -317,7 +333,15 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
         if (_reportId != null) ...<Widget>[
           const SizedBox(height: 14),
           Text(
-            'Ref. ${_reportId!.substring(0, _reportId!.length.clamp(0, 8))}',
+            l10n.t(
+              'Ref. {reference}',
+              <String, Object?>{
+                'reference': _reportId!.substring(
+                  0,
+                  _reportId!.length.clamp(0, 8),
+                ),
+              },
+            ),
             style: RadioTypography.mono.copyWith(
               color: palette.muted,
               fontSize: 11,
@@ -327,7 +351,7 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
         const SizedBox(height: 24),
         PrimaryPillButton(
           key: LaunchKeys.reportDoneButton,
-          label: 'Done',
+          label: l10n.t('Done'),
           onPressed: () => Navigator.of(context).maybePop(),
         ),
       ],

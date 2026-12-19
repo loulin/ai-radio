@@ -31,6 +31,10 @@ void main() {
       (WidgetTester tester) async {
         final LaunchTestHarness h = await pumpLaunchApp(tester);
         await _openRequest(tester, h);
+        expect(
+          textOf(tester, LaunchKeys.requestBroadcastNotice),
+          "Your request may shape the public broadcast. Please don't include personal details.",
+        );
         // No guest session is created until the first submission.
         expect(h.backend.requestsTo('/v1/session', method: 'POST'), isEmpty);
         expect(h.backend.requestsTo('/v1/requests', method: 'POST'), isEmpty);

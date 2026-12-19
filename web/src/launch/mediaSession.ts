@@ -1,5 +1,7 @@
 /* Thin, failure-tolerant Media Session adapter. Browsers without it keep working unchanged. */
 
+import { sourceTranslate, type Translate } from './i18nCore';
+
 export type MediaPlaybackState = 'none' | 'paused' | 'playing';
 
 interface MediaSessionTarget {
@@ -60,13 +62,13 @@ export function installMediaSessionHandlers(handlers: MediaSessionHandlers): () 
   };
 }
 
-export function updateMediaSessionMetadata(track: { title: string } | null): void {
+export function updateMediaSessionMetadata(track: { title: string } | null, t: Translate = sourceTranslate): void {
   const session = mediaSession();
   if (!session) return;
   const Metadata = metadataConstructor();
   try {
     session.metadata = track && Metadata
-      ? new Metadata({ title: track.title, artist: 'Midnight FM', album: 'Live radio' })
+      ? new Metadata({ title: track.title, artist: 'Midnight FM', album: t('Live radio') })
       : null;
   } catch {
     // Metadata is best-effort.

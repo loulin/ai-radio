@@ -65,6 +65,7 @@ abstract final class LaunchKeys {
   static const Key requestResultEta = Key('request_result_eta');
   static const Key requestResultReason = Key('request_result_reason');
   static const Key requestResultStatus = Key('request_result_status');
+  static const Key requestBroadcastNotice = Key('request_broadcast_notice');
   static const Key requestError = Key('request_error');
   static const Key requestRetryButton = Key('request_retry_button');
   static const Key requestPrivacyLink = Key('request_privacy_link');
@@ -135,9 +136,17 @@ abstract final class LaunchKeys {
   static const Key settingsSupportEmail = Key('settings_support_email');
   static const Key settingsAppVersion = Key('settings_app_version');
   static const Key settingsDiagnostics = Key('settings_diagnostics');
+  static const Key settingsLanguageRow = Key('settings_language_row');
+
+  // Language picker sheet
+  static const Key languageSheet = Key('language_sheet');
+  static const Key languageSheetClose = Key('language_sheet_close');
+  static const Key languageSheetCancel = Key('language_sheet_cancel');
+  static Key languageOption(String tag) => Key('language_option_$tag');
 
   // Legal page
   static const Key legalBackButton = Key('legal_back_button');
   static const Key legalPageTitle = Key('legal_page_title');
   static const Key legalBody = Key('legal_body');
+  static const Key legalLanguageNotice = Key('legal_language_notice');
 }

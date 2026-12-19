@@ -14,6 +14,7 @@ import {
   type FlagsRelease,
   type FlagsSnapshot,
 } from './flags';
+import { useI18n } from './i18n';
 import { LegalPage } from './LegalPage';
 import { RadioRoom } from './RadioRoom';
 import { parseShareTrackParam } from './share';
@@ -40,20 +41,22 @@ function readShareTrack(): string | null {
 }
 
 function Wordmark() {
+  const { t } = useI18n();
   return (
     <span className="wordmark launch-wordmark" aria-label="Midnight FM">
       <span className="wordmark__name">MIDNIGHT <span className="wordmark__fm">FM</span></span>
-      <span className="wordmark__tagline">A RADIO FOR THE HOURS BETWEEN</span>
+      <span className="wordmark__tagline">{t('A RADIO FOR THE HOURS BETWEEN')}</span>
     </span>
   );
 }
 
 function Splash() {
+  const { t } = useI18n();
   return (
     <div className="launch-splash" data-testid="launch-splash" role="status" aria-live="polite">
       <Wordmark />
-      <p className="launch-splash__line"><span className="launch-splash__dot" aria-hidden="true" /> Tuning in…</p>
-      <noscript>Midnight FM needs JavaScript to play.</noscript>
+      <p className="launch-splash__line"><span className="launch-splash__dot" aria-hidden="true" /> {t('Tuning in…')}</p>
+      <noscript>{t('Midnight FM needs JavaScript to play.')}</noscript>
     </div>
   );
 }
@@ -66,32 +69,33 @@ interface GateProps {
 }
 
 function GateScreen({ kind, config, maintenance, release }: GateProps) {
+  const { t } = useI18n();
   const isMaintenance = kind === 'maintenance';
   const storeLinks = isMaintenance
     ? []
     : [
-        release.ios_store_url ? { label: 'Open the App Store', url: release.ios_store_url } : null,
-        release.android_store_url ? { label: 'Open Google Play', url: release.android_store_url } : null,
+        release.ios_store_url ? { label: t('Open the App Store'), url: release.ios_store_url } : null,
+        release.android_store_url ? { label: t('Open Google Play'), url: release.android_store_url } : null,
       ].filter((link): link is { label: string; url: string } => link !== null);
   return (
     <div className="launch-gate" data-testid={isMaintenance ? 'maintenance-gate' : 'update-gate'}>
       <div className="launch-gate__inner">
         <Wordmark />
         <span className="launch-rule" aria-hidden="true" />
-        <h1>{isMaintenance ? 'The station is taking a little break.' : 'A newer version is ready.'}</h1>
+        <h1>{isMaintenance ? t('The station is taking a little break.') : t('A newer version is ready.')}</h1>
         <p className="launch-gate__copy">
           {isMaintenance
-            ? maintenance.message || 'Midnight FM is resting for a moment and will return shortly.'
-            : 'This version of Midnight FM is no longer supported. Refresh the page to keep listening.'}
+            ? maintenance.message || t('Midnight FM is resting for a moment and will return shortly.')
+            : t('This version of Midnight FM is no longer supported. Refresh the page to keep listening.')}
         </p>
         <p className="launch-gate__hint">
           {isMaintenance
-            ? 'This page will reopen on its own.'
-            : `Latest version ${release.latest_version}. Refresh this page to load it.`}
+            ? t('This page will reopen on its own.')
+            : t('Latest version {version}. Refresh this page to load it.', { version: release.latest_version ?? '' })}
         </p>
         {!isMaintenance && (
           <button type="button" className="launch-text-link launch-gate__refresh" onClick={() => window.location.reload()}>
-            Refresh the page
+            {t('Refresh the page')}
           </button>
         )}
         {storeLinks.length > 0 && (
@@ -105,7 +109,7 @@ function GateScreen({ kind, config, maintenance, release }: GateProps) {
           </p>
         )}
         <p className="launch-gate__legal">
-          <a href={config.legal.privacy_url}>Privacy</a> · <a href={config.legal.terms_url}>Terms</a> · <a href={`mailto:${config.legal.support_email}`}>{config.legal.support_email}</a>
+          <a href={config.legal.privacy_url}>{t('Privacy')}</a> · <a href={config.legal.terms_url}>{t('Terms')}</a> · <a href={`mailto:${config.legal.support_email}`}>{config.legal.support_email}</a>
         </p>
       </div>
     </div>
@@ -113,20 +117,22 @@ function GateScreen({ kind, config, maintenance, release }: GateProps) {
 }
 
 function NotFound() {
+  const { t } = useI18n();
   return (
     <div className="launch-gate" data-testid="not-found">
       <div className="launch-gate__inner">
         <Wordmark />
         <span className="launch-rule" aria-hidden="true" />
-        <h1>This frequency is empty.</h1>
-        <p className="launch-gate__copy">The page you were looking for isn&apos;t on the dial.</p>
-        <a className="launch-btn launch-btn--primary" href="/">Back to the radio</a>
+        <h1>{t('This frequency is empty.')}</h1>
+        <p className="launch-gate__copy">{t("The page you were looking for isn't on the dial.")}</p>
+        <a className="launch-btn launch-btn--primary" href="/">{t('Back to the radio')}</a>
       </div>
     </div>
   );
 }
 
 export function LaunchApp() {
+  const { t } = useI18n();
   const [snapshot, setSnapshot] = useState<BootstrapSnapshot | null>(null);
   const [pathname, setPathname] = useState<string>(() => readPathname());
   const [shareTrack, setShareTrack] = useState<string | null>(() => readShareTrack());
@@ -217,13 +223,15 @@ export function LaunchApp() {
     host.__launchDebug = next;
   }, [snapshot, flagsSnapshot, refreshFlags]);
 
+  // RadioRoom owns the title once the room is mounted (welcome / on-air / landing).
   useEffect(() => {
-    if (route === 'privacy') document.title = 'Privacy Policy — Midnight FM';
-    else if (route === 'terms') document.title = 'Terms of Use — Midnight FM';
-    else if (gateKind === 'maintenance') document.title = 'Midnight FM — Back shortly';
-    else if (gateKind === 'update') document.title = 'Midnight FM — A newer version is ready';
-    else document.title = 'Midnight FM — The Quiet Frequency';
-  }, [route, gateKind]);
+    if (route === 'privacy') document.title = `${t('Privacy Policy')} — Midnight FM`;
+    else if (route === 'terms') document.title = `${t('Terms of Use')} — Midnight FM`;
+    else if (route === 'not-found') document.title = t('Midnight FM — The Quiet Frequency');
+    else if (gateKind === 'maintenance') document.title = t('Midnight FM — Back shortly');
+    else if (gateKind === 'update') document.title = t('Midnight FM — A newer version is ready');
+    else if (!snapshot) document.title = t('Midnight FM — The Quiet Frequency');
+  }, [route, gateKind, snapshot, t]);
 
   if (!snapshot) return <Splash />;
 

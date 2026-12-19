@@ -1,4 +1,6 @@
-/* Library presentation helpers: keep the list clean and English-only. */
+/* Library presentation helpers: keep the list clean and localize fixed voice labels. */
+
+import { sourceTranslate, type Translate } from './i18nCore';
 
 const CJK = /[\u3400-\u9fff]/;
 
@@ -11,23 +13,26 @@ const KNOWN_VOICES: Record<string, string> = {
 };
 
 /** Human, English voice label. Returns null for instrumental / unknown non-English values. */
-export function humanizeVoiceLabel(vocalStyle: string | null | undefined): string | null {
+export function humanizeVoiceLabel(
+  vocalStyle: string | null | undefined,
+  t: Translate = sourceTranslate,
+): string | null {
   const raw = (vocalStyle ?? '').trim();
   if (!raw) return null;
   const lower = raw.toLowerCase();
   if (lower === 'instrumental' || lower === 'none' || lower === 'n/a' || lower === '纯音乐') return null;
   const known = KNOWN_VOICES[raw];
-  if (known) return known;
+  if (known) return t(known);
   if (CJK.test(raw)) {
-    if (raw.includes('男声') && raw.includes('合唱')) return 'Male choir';
-    if (raw.includes('男声')) return raw.includes('轻快') ? 'Bright male vocal' : raw.includes('温暖') ? 'Warm male vocal' : 'Male vocal';
-    if (raw.includes('女声')) return raw.includes('清澈') ? 'Clear female vocal' : raw.includes('慵懒') ? 'Languid female vocal' : raw.includes('温暖') ? 'Warm female vocal' : 'Female vocal';
+    if (raw.includes('男声') && raw.includes('合唱')) return t('Male choir');
+    if (raw.includes('男声')) return raw.includes('轻快') ? t('Bright male vocal') : raw.includes('温暖') ? t('Warm male vocal') : t('Male vocal');
+    if (raw.includes('女声')) return raw.includes('清澈') ? t('Clear female vocal') : raw.includes('慵懒') ? t('Languid female vocal') : raw.includes('温暖') ? t('Warm female vocal') : t('Female vocal');
     return null;
   }
   const words = raw.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!words) return null;
   const label = words.charAt(0).toUpperCase() + words.slice(1);
-  return /\b(vocal|vocals|voice|voices|choir)\b/i.test(words) ? label : `${label} vocal`;
+  return /\b(vocal|vocals|voice|voices|choir)\b/i.test(words) ? label : t('{label} vocal', { label });
 }
 
 const ARTIFACT_WORDS = '空灵混响氛围|木质温暖编曲|微光版|午夜现场感|慢板松弛律动';

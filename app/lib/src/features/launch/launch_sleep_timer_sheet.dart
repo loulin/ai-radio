@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/launch/timeline_controller.dart';
 import '../../design_system/design_system.dart';
+import '../../i18n/app_localizations.dart';
 import 'launch_keys.dart';
 
 const List<int> launchSleepTimerMinutes = <int>[15, 30, 60];
@@ -39,6 +40,7 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final RadioPalette palette = context.radioPalette;
+    final AppLocalizations l10n = AppLocalizations.of(context);
     final TimelineState state = ref.watch(timelineControllerProvider);
     final TimelineController controller = ref.read(
       timelineControllerProvider.notifier,
@@ -76,7 +78,7 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      'Sleep timer',
+                      l10n.t('Sleep timer'),
                       style: RadioTypography.titleM.copyWith(
                         color: palette.text,
                         fontSize: 24,
@@ -86,14 +88,16 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
                   LineIconButton(
                     key: LaunchKeys.sleepTimerClose,
                     icon: RadioGlyph.close,
-                    label: 'Close sleep timer',
+                    label: l10n.t('Close sleep timer'),
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
               Text(
-                'The sound fades out over the last 30 seconds, then pauses. Press play again to rejoin the live station.',
+                l10n.t(
+                  'The sound fades out over the last 30 seconds, then pauses. Press play again to rejoin the live station.',
+                ),
                 style: RadioTypography.bodySmall.copyWith(
                   color: palette.text.withValues(alpha: 0.82),
                   height: 1.6,
@@ -113,7 +117,9 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
                     children: <Widget>[
                       Expanded(
                         child: Text(
-                          'Sleep in ${formatSleepCountdown(remaining)}',
+                          l10n.t('Sleep in {time}', <String, Object?>{
+                            'time': formatSleepCountdown(remaining),
+                          }),
                           key: LaunchKeys.sleepTimerCountdown,
                           style: RadioTypography.body.copyWith(
                             color: palette.text,
@@ -132,7 +138,7 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
                           minimumSize: const Size(44, 44),
                         ),
                         child: Text(
-                          'Cancel timer',
+                          l10n.t('Cancel timer'),
                           style: RadioTypography.caption.copyWith(
                             color: palette.signalInk,
                             decoration: TextDecoration.underline,
@@ -148,7 +154,10 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
               for (final int minutes in launchSleepTimerMinutes)
                 _SleepOptionRow(
                   key: LaunchKeys.sleepTimerOption(minutes),
-                  label: '$minutes minutes',
+                  label: l10n.t(
+                    '{minutes} minutes',
+                    <String, Object?>{'minutes': minutes},
+                  ),
                   palette: palette,
                   onTap: () => unawaited(
                     controller.setSleepTimer(Duration(minutes: minutes)),
@@ -157,7 +166,7 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
               if (kDebugMode)
                 _SleepOptionRow(
                   key: LaunchKeys.sleepTimerDebug45Seconds,
-                  label: '45 seconds (debug)',
+                  label: l10n.t('45 seconds (debug)'),
                   palette: palette,
                   onTap: () => unawaited(
                     controller.setSleepTimer(const Duration(seconds: 45)),
@@ -185,9 +194,13 @@ class _SleepOptionRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final AppLocalizations l10n = AppLocalizations.of(context);
     return Semantics(
       button: true,
-      label: 'Sleep timer $label',
+      label: l10n.t(
+        'Sleep timer {label}',
+        <String, Object?>{'label': label},
+      ),
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,

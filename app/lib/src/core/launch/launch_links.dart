@@ -19,6 +19,7 @@ abstract interface class TrackShareService {
     required String title,
     required String caption,
     required Uri url,
+    String? message,
     Rect? sharePositionOrigin,
   });
 }
@@ -31,12 +32,17 @@ class SharePlusTrackShareService implements TrackShareService {
     required String title,
     required String caption,
     required Uri url,
+    String? message,
     Rect? sharePositionOrigin,
   }) async {
     final String trimmedCaption = caption.trim();
+    final String trimmedMessage = message?.trim() ?? '';
+    final String shareLine = trimmedMessage.isEmpty
+        ? '$title — Midnight FM'
+        : trimmedMessage;
     final String text = trimmedCaption.isEmpty
-        ? '$title — Midnight FM\n$url'
-        : '$title — Midnight FM\n$trimmedCaption\n$url';
+        ? '$shareLine\n$url'
+        : '$shareLine\n$trimmedCaption\n$url';
     await SharePlus.instance.share(
       ShareParams(
         text: text,
