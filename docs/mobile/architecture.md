@@ -5,7 +5,7 @@
 
 ## 1. 产品边界与系统上下文
 
-Midnight FM 是 AI 生成音乐的深夜直播电台（海外 lean launch）。当前 App 面向 iOS / Android 竖屏手机，UI 文案只有英文。产品没有账号：全部听众共享同一条由服务端调度的时间线；App 是这条时间线的消费者，不是调度权威。点歌时才懒创建一个匿名 guest token，用于限流和请求归属；举报优先复用已有 token，不为了举报新建会话。它不构成用户档案。
+Midnight FM 是 AI 生成音乐的深夜直播电台（海外 lean launch）。当前 App 面向 iOS / Android 竖屏手机，UI 文案支持十种语言（默认英文，阿拉伯语 RTL；法律正文保持英文并有本地化提示）。产品没有账号：全部听众共享同一条由服务端调度的时间线；App 是这条时间线的消费者，不是调度权威。点歌时才懒创建一个匿名 guest token，用于限流和请求归属；举报优先复用已有 token，不为了举报新建会话。它不构成用户档案。
 
 ```text
 LaunchEnvironment → bootstrap.json → apiOrigin / cdnOrigin / webOrigin / 法务与门禁参数
@@ -199,10 +199,10 @@ shell 的门禁顺序与覆盖规则（`launch_shell.dart`）：
 | `/api/v1/rooms/:roomSlug/*` 旧房间 API（state、play-cached、skip、pause/resume、mic、tracks/regenerate/pin…） | **NOT current launch**。当前 App 不调用，也不通过 `AppConfig` 旧配置文件装配 |
 | 私有房间、多房间、房间切换；`private_room` / active room slug | **NOT current launch**。只有单一共享直播时间线 |
 | 五屏（On Air / Request / Live / Queue / Library）、底部四 Tab、生成队列 UI、队列等待策略页、独立 Library 页面 | **NOT current launch**。当前是 On Air / Request / Library 三 Tab；Library 内仅 Songbook / Liked / Recent 三个子书架 |
-| 连麦页、直播页上的 queue 页、PCM 直播播放 | **NOT current launch**。旧 `features/{live,queue,on_air,...}`、`RadioApp`、`core/{room,realtime,mic,audio/audio_controller,pcm_*}` 未从入口挂载 |
+| 连麦页、直播页上的 queue 页、PCM 直播播放 | **NOT current launch**。旧 `features/{live,queue,on_air,...}`、`RadioApp`、`core/{room,realtime,mic,audio/audio_controller,pcm_*}` 源码已从 App 移除 |
 | 生成队列推进、完整参数点歌 UI（title / lyrics / vocal_style / language / target_duration_sec / wait_policy） | **NOT current launch UI**。这些字段仍在服务端请求契约中；App 只发送 `prompt` 或 `track_id`，未提供这些输入控件或队列页。默认 `live_song_generation.enabled=false`；如服务端启用，queued 结果以请求轮询呈现，不是单独队列界面 |
-| 多语言 UI、本地化 / RTL、账号登录、个人档案、云端 Liked / Recent | **NOT current launch**。UI 仅英文、无账号；Liked / Recent 仅本设备 |
+| 账号登录、个人档案、云端 Liked / Recent | **NOT current launch**。无账号；Liked / Recent 仅本设备 |
 | 可拖动 seek、用户跳歌、从上一次暂停 offset 无缝续播、离线缓存下载 | **NOT current launch**。进度只读，暂停属于本设备，Play 重新取 `/now` 加入直播 |
 | 服务端真实专辑封面、听众数 / presence、推送通知、Web 控制台等价物 | **NOT current launch**。封面位复用内置 3 张图片；没有在线人数入口 |
 
-旧 `AppConfig`、`ActiveRoomSlugNotifier`、`effectiveAppConfigProvider` 与 `AI_RADIO_CONTROL_URL` / `AI_RADIO_MEDIA_URL` / `AI_RADIO_ROOM_SLUG` 是 legacy 配置；lean-launch 只读 `launch_bootstrap.dart` 中的 `AI_RADIO_BOOTSTRAP_URL` / `AI_RADIO_API_ORIGIN` / `AI_RADIO_CDN_ORIGIN` / `AI_RADIO_WEB_ORIGIN`。
+lean-launch 只读 `launch_bootstrap.dart` 中的 `AI_RADIO_BOOTSTRAP_URL` / `AI_RADIO_API_ORIGIN` / `AI_RADIO_CDN_ORIGIN` / `AI_RADIO_WEB_ORIGIN`；旧 `AppConfig` 与 `AI_RADIO_CONTROL_URL` / `AI_RADIO_MEDIA_URL` / `AI_RADIO_ROOM_SLUG` 已不在 App 中。

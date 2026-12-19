@@ -1,6 +1,6 @@
 # Midnight FM — Flutter App
 
-**状态：lean-launch 客户端，2026-12-19（对照 `app/lib/src` 源码）。** `lib/main.dart` 挂载 `LaunchRadioApp`；旧 `RadioApp`、五屏、PCM 与麦克风代码仍留在源码树中，但未挂载，不属于 lean-launch 产品。产品范围见 [PRD](../docs/product/prd.md) 与 [交互规范](../docs/product/interaction-spec.md)，顶层说明见 [产品 README](../README.md)。
+**状态：lean-launch 客户端，2026-12-19（对照 `app/lib/src` 源码）。** `lib/main.dart` 只挂载 `LaunchRadioApp`，客户端源码只包含当前 lean launch 路径。旧版 RadioApp、五屏、PCM、麦克风与 WebSocket 源码及相关依赖已从 App 移除。产品范围见 [PRD](../docs/product/prd.md) 与 [交互规范](../docs/product/interaction-spec.md)，顶层说明见 [产品 README](../README.md)。
 
 ## 当前客户端表面
 
@@ -92,7 +92,7 @@ flutter test integration_test/launch_e2e_test.dart -d <device-id>
 
 集成测试需要本地服务与 web 栈已启动；Android 上先做上面的 `adb reverse`，iOS 模拟器直接访问 `127.0.0.1`。单测覆盖：bootstrap / flags / API 解析、时间轴数学与轮询、严格直播恢复、睡眠定时、本地 Liked/Recent、`just_audio` 端口与音频焦点、`RadioAudioHandler` 的无障碍 / 不变量 / 封面，以及各 launch 页面的 Widget 测试。
 
-验证边界（2026-12-19 快照）：`flutter analyze --no-pub` 通过，`flutter test --no-pub` 482 passed；这些结果需在各自开发机按上面的命令重新执行，不代表其他机器自动通过。仍需要真机人工确认的项目包括实体 iPhone 锁屏 / 控制中心、真实扬声器听感、有线或蓝牙按键、来电 / 路由切换、真实 15/30/60 分钟到期，以及生产部署 / 商店提交。App 的法务页与设置文案已与无主播、无语音、无麦克风权限的当前口径一致。
+验证边界（2026-12-19 快照）：`flutter analyze --no-pub` 通过，`flutter test --no-pub` 240 passed；这些结果需在各自开发机按上面的命令重新执行，不代表其他机器自动通过。仍需要真机人工确认的项目包括实体 iPhone 锁屏 / 控制中心、真实扬声器听感、有线或蓝牙按键、来电 / 路由切换、真实 15/30/60 分钟到期，以及生产部署 / 商店提交。法务页已说明人声（如有）为合成，且 App 不含麦克风录音权限或插件。
 
 ## 目录
 
@@ -105,12 +105,12 @@ lib/src/features/launch/              On Air / Request / Library、设置、举�
 lib/src/design_system/                Warm Signal tokens、主题、组件
 assets/images/                        氛围背景与媒体封面（media_art_*.jpg）
 assets/fonts/                         Noto Serif SC、Noto Sans SC、Inter
-test/                                 launch 单元 / Widget 测试（test/visual 是未挂载旧五屏的 Golden 基线）
+test/                                 launch 单元 / Widget 测试与 App Store 配置回归测试
 integration_test/launch_e2e_test.dart 本地栈端到端
 ```
 
-旧的 `core/room`、`core/realtime`、`core/mic`、`core/audio/pcm_*` 和旧 `features/{on_air,request,live,queue,library}` 源码仍在仓库中，但当前入口不会挂载它们；不要将其当作当前 App 的行为说明。
+App 源码树中不再保留 `core/room`、`core/realtime`、`core/mic`、`core/audio/pcm_*` 或旧 `features/{on_air,request,live,queue,library}`；`pubspec.yaml` 也不再包含已退役的麦克风 / PCM / WebSocket 依赖。
 
 ## 资源与许可
 
-字体、背景、媒体封面与 Golden 的来源说明见 [ASSETS.md](./ASSETS.md)。Noto Serif SC、Noto Sans SC 与 Inter 采用 SIL Open Font License 1.1，许可文本随 `assets/fonts/OFL-*.txt`。
+字体、背景与媒体封面的来源说明见 [ASSETS.md](./ASSETS.md)。Noto Serif SC、Noto Sans SC 与 Inter 采用 SIL Open Font License 1.1，许可文本随 `assets/fonts/OFL-*.txt`。

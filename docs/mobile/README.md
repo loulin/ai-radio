@@ -17,7 +17,7 @@ Midnight FM 是一档 AI 生成内容的深夜直播电台（lean overseas launc
 - **曲库**：服务端语义搜索、分页；每行可直接 Request（按 `track_id`）、点爱心存 Liked、从 overflow 菜单 Report。
 - **分享**：当前曲目或请求结果经系统分享面板发出 Web 落地 URL `origin/?track=<uuid>`。
 - **系统 Now Playing**：Android 媒体通知、iOS 锁屏 / 控制中心显示曲名、字幕、时长与 artwork（按 track id 稳定选图），只提供 play / pause 远程控制。
-- **英文界面**：没有多语言切换；没有登录、在线人数或社交数据。
+- **多语言界面**：支持 `en`、`zh-CN`、`ja`、`ko`、`es`、`fr`、`de`、`pt`、`ru`、`ar`；Settings → Language 打开语言选择器，选择本地持久化；阿拉伯语为 RTL；法律正文保持英文并显示本地化提示。没有登录、在线人数或社交数据。
 
 ## 2. 文档导航
 
@@ -28,7 +28,7 @@ Midnight FM 是一档 AI 生成内容的深夜直播电台（lean overseas launc
 | [产品需求文档](../product/prd.md) | 产品范围与需求（由产品文档维护） |
 | [产品交互规范](../product/interaction-spec.md) | 端到端交互（由产品文档维护） |
 
-本目录的 [architecture.md](./architecture.md)、[technical-plan.md](./technical-plan.md)、[qa-plan.md](./qa-plan.md) 已按 2026-12-19 lean-launch 实现重写；旧五屏 / 四 Tab / 连麦 / PCM 只作为未挂载 legacy 记录，不是 lean-launch 实现。
+本目录的 [architecture.md](./architecture.md)、[technical-plan.md](./technical-plan.md)、[qa-plan.md](./qa-plan.md) 按 lean-launch 实现维护；旧五屏 / 四 Tab / 连麦 / PCM 源码与依赖已从 App 移除，不属于当前实现。
 
 ## 3. lean-launch 范围（源码入口）
 
@@ -49,19 +49,18 @@ Midnight FM 是一档 AI 生成内容的深夜直播电台（lean overseas launc
 
 ## 4. 不在 lean-launch
 
-以下内容**不属于 lean-launch 产品**；即使源码中仍有旧文件或服务端仍解析某些 flag，也不应在 UI / UX 文档或验收中把它们当作当前能力。
+以下内容**不属于 lean-launch 产品**；客户端没有这些入口或依赖，不应在 UI / UX 文档或验收中把它们当作当前能力。
 
 | 旧版 / 其他能力 | lean-launch 状态 |
 | :--- | :--- |
 | AI 主播「暖暖」、AI 语音主持、主播字幕 | 不在 lean-launch。界面没有 host 区域、主播身份或语音字幕。 |
 | 语音连麦、麦克风、MOSS live、`voice_call_in`、`ai_dj_live_voice` | 不在 lean-launch。launch UI 不消费这两个 flag。 |
-| 五屏（直播 / 点歌 / 连麦 / 歌单 / 曲库）与四 Tab（直播 / 点歌 / 歌单 / 曲库） | 不在 lean-launch。只有 3 Tab；`features/{live,on_air,queue,request,library}` 与 `app/radio_app.dart` 未挂载。 |
+| 五屏（直播 / 点歌 / 连麦 / 歌单 / 曲库）与四 Tab（直播 / 点歌 / 歌单 / 曲库） | 不在 lean-launch。只有 3 Tab；旧五屏与 `app/radio_app.dart` 源码已移除。 |
 | 歌单页、播放队列管理、生成队列页面、`等新歌` / `先听旧曲`、取消请求 | 不在 lean-launch。 |
 | 48 kHz PCM WSS 收听流、16 kHz 上行、房间 WebSocket、实时频谱 | 不在 lean-launch。播放走 HTTP timeline + CDN 音频文件。 |
 | 私享房、多房间、登录 / 资料、在线人数 / `listener_count` | 不在 lean-launch。 |
 | seek、skip、next、进度拖拽、试听 | 不在 lean-launch。 |
 | 固定 pin、重新制作、下载、歌词、归档筛选 | 不在 lean-launch。 |
-| 多语言 UI、RTL、语言切换 | 不在 lean-launch。UI 只有英文。 |
 | 实时新歌生成 / 生成队列 UI | 不在 lean-launch。请求结果仍可能显示 `queued` 文案并轮询 `/v1/requests/:id`，但没有队列页面或等待策略。 |
 | 应用内诊断、Feature flags、Resync、TTL / RTT 面板 | 不在 lean-launch。Settings 只有 AI 说明、法律链接、支持邮箱、版本号。 |
 | App 自有 deep link / Universal Link | 不在 lean-launch。App 未注册 URL scheme 或 VIEW intent；分享链接由 Web 落地页承接。 |
@@ -69,7 +68,7 @@ Midnight FM 是一档 AI 生成内容的深夜直播电台（lean overseas launc
 
 ## 5. 事实源与验证边界
 
-2026-12-19 最终复核已运行 `flutter analyze --no-pub`（无问题）和 `flutter test --no-pub`（**482 passed**）；Web 测试 20 个文件 / 163 项通过、`pnpm typecheck` 通过。以下为仓库内可复跑的验证资产（在其他开发机请自行重跑）：
+2026-12-19 最终复核已运行 `flutter analyze --no-pub`（无问题）和 `flutter test --no-pub`（**240 passed**）；Web 测试 21 个文件 / 174 项通过、`pnpm typecheck` 通过。以下为仓库内可复跑的验证资产（在其他开发机请自行重跑）：
 
 | 验证资产 | 覆盖 |
 | :--- | :--- |
@@ -84,7 +83,7 @@ Midnight FM 是一档 AI 生成内容的深夜直播电台（lean overseas launc
 
 2026-12-19 的内部设备验证记录（未随仓库分发）记录了 Android Pixel 8 与 iOS 模拟器的媒体键、Now Playing、artwork、睡眠渐弱 / 到期不自动恢复；实体 iPhone 锁屏控件、蓝牙 / 线控按键、真实出声与 15 / 30 / 60 分钟真实等待仍是人工未验证项。
 
-当前 **没有** lean-launch 界面的 golden 基线：`test/visual/goldens/` 是旧版五屏的截图，不适用于本规范。393×852 的布局、动态字体、读屏器实际播报顺序没有针对 launch 界面的自动化断言（详见 ui-spec §11）。
+当前 **没有**界面的 golden 基线。393×852 的布局、动态字体、读屏器实际播报顺序没有针对 launch 界面的自动化断言（详见 ui-spec §11）。
 
 ## 6. 工程命令
 

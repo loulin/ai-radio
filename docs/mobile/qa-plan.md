@@ -5,7 +5,7 @@
 
 ## 1. 质量门槛
 
-1. 静态与自动测试：`cd products/ai-radio/app && flutter analyze --no-pub` 无 issue；`flutter test --no-pub` 全部通过。2026-12-19 文档复核的实测结果是 **482 tests passed**（完整套件，包含未挂载 legacy 用例）。不要把旧数字、旧五屏 golden 通过数或 legacy 测试数当作 lean-launch 覆盖证明。
+1. 静态与自动测试：`cd products/ai-radio/app && flutter analyze --no-pub` 无 issue；`flutter test --no-pub` 全部通过。2026-12-19 的实测结果是 **240 tests passed**；完整套件只包含当前 lean-launch 测试与 App Store 配置回归测试。
 2. lean-launch 关键路径在 `test/core/launch/`、`test/core/audio/`、`test/features/launch/` 有自动化：bootstrap / flags / 门禁、时间线、sleep、guest、Liked / Recent、just_audio port、audio_service handler、暂停锁存、封面缓存。
 3. 发布签核必须包含真机验证，而不只是 `flutter test`：Android 真机（已记录基线：Pixel 8 / Android 17 debug APK）与至少一台物理 iPhone；实体扬声器 / 耳机、蓝牙媒体键、来电与路由中断、锁屏控制在 CI 中无法证明。没有完成的项必须写“未验证”，不能写“通过”。
 4. P0 = 0；未关闭的 P1 必须有影响、规避方式与负责人。Round 5 的 Android 系统媒体键 P0 在 Pixel 8 上已通过（2026-12-19 内部设备验证记录，未随仓库分发）；F1（session 激活被拒却仍宣称为 playing）已修复并有回归测试。
@@ -99,7 +99,7 @@
 
 - **F1 已关闭**：`setActive(true)` 为 false / session 缺失时现在会抛 `StateError`，controller settle 到 `error` 且 handler `playing=false`。当前回归在 `just_audio_timeline_port_test.dart` 与 `handler_invariants_test.dart`。不要把 F1 重新写成未修复，但也不要删掉这两条不变量测试。
 - **没有真实 iPhone / 蓝牙 / 音频可听性 CI**：平台焦点、AudioTrack 注册、媒体键路由、FGS 和可见 Now Playing 不能在 fake 中证明。后续“全绿”必须指出这些边界。
-- **完整测试数 482 包含 legacy**：未挂载的旧五屏 / 房间 / PCM / 麦克风 / 旧视觉 golden 也会被 `flutter test` 收集。lean-launch 要通过看 `test/core/launch`、`test/core/audio`、`test/features/launch` 与 `integration_test/launch_e2e_test.dart`，不要把 482 当成三 Tab UI 的完整覆盖。
+- **测试范围**：`flutter test` 只收集当前 `test/core/launch`、`test/core/audio`、`test/features/launch`、`test/design_system_test.dart`、`test/app_store_config_test.dart`。旧五屏 / 房间 / PCM / 麦克风 / 旧视觉 golden 源码与测试均已移除。
 - **格式基线**：Round 5 报告记录 `dart format --output=none --set-exit-if-changed` 仍有既有 / 无关差异，未把它作为门禁；当前要求的自动门禁是 `flutter analyze` 与 `flutter test`。不要在文档中宣称全库已 `dart format` 干净。
 - **检索与曲库质量**：服务端 `/v1/library?q=` 与点歌匹配是受控词表、同义词和词面权重（`library-match.ts`），不是向量语义模型；`total` 可能很宽。需要人工抽检标题 / caption / 语言与相关度，不能把“语义检索已实现”写成效果已全面验证。
 - **封面不是歌曲真实封面**：当前没有服务端 artwork 字段；通知 / Now Playing 的 3 张 curated 图是按 trackId 稳定选取的占位 artwork，Android 通过 app 临时目录的 `file://` 缓存提供。
@@ -114,7 +114,7 @@ cd products/ai-radio/app
 flutter analyze --no-pub
 # No issues found!
 flutter test --no-pub --reporter=expanded
-# +482: All tests passed!
+# +240: All tests passed!
 ```
 
-同次复核还运行了 Web 测试（20 个文件 / 163 项通过）与 `pnpm typecheck`，并完成 Android debug APK 与 iOS 模拟器构建；最终 APK 重装后验证过一键播放、通知 artwork 与媒体键的当日内部记录（未随仓库分发）。这些结果只对应 2026-12-19 快照；其他开发机/机器请按第 5、第 7 节命令重跑，未验证项如第 5.2 节所列。
+同次复核还运行了 Web 测试（21 个文件 / 174 项通过）与 `pnpm typecheck`，并完成 Android debug APK 与 iOS 模拟器构建；最终 APK 重装后验证过一键播放、通知 artwork 与媒体键的当日内部记录（未随仓库分发）。这些结果只对应 2026-12-19 快照；其他开发机/机器请按第 5、第 7 节命令重跑，未验证项如第 5.2 节所列。

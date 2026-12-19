@@ -12,7 +12,7 @@ Midnight FM 的界面是深夜电台的编辑式极简播放器：单列、文�
 - **App 内没有专辑封面**：曲名就是视觉主体。整屏只有低对比氛围背景（§2.5）；系统媒体控件另外使用方形 artwork（§2.6）。
 - **强调色只做小面积**：状态点、进度、选中下划线。没有发光、渐变按钮、彩色标签或投影。
 - **一屏一个主动作**。次要操作收在 `More` 或 overflow。
-- 全部界面文案英文，无多语言切换。
+- 界面文案支持十种语言：`en`、`zh-CN`、`ja`、`ko`、`es`、`fr`、`de`、`pt`、`ru`、`ar`；Settings → Language 可切换，阿拉伯语按 RTL 布局。法律正文保持英文并显示本地化提示。
 - 设计基线：393 × 852 竖屏；24 页面边距、56 顶栏、56 底部 Tab、44 最小点击区。
 
 ## 2. 设计 token
@@ -482,7 +482,7 @@ degraded 原因文案：
 
 ### 9.1 原则
 
-- **English only**；句式短、语气克制、可操作。全部英文界面文案以源码字符串为唯一来源。
+- **英文是源文案与默认语言**；句式短、语气克制、可操作。源码英文 key 通过各语言 JSON catalog 翻译，缺项回退英文。非英文界面不得只硬编码英文文案。
 - 一个屏幕只保留一次 AI 标注：Welcome / On Air / Request 用 `AI-generated music`，Library 用 `Every song here is made with AI.`，Settings 用完整说明。
 - 不展示服务端原始 message 或错误 code（`QUEUE_FULL` / `WORKER_OFFLINE` / `TRACK_NOT_FOUND` / `DEGRADED` / `FALLBACK` 都不允许出现在 UI）。测试断言了其中若干不出现。
 - 不用运营 / 技术黑话（`Feature flags`、`Resync`、`TTL`、`RTT`、`authorized`、`Playback`、`Requests` 等不得出现在 Settings）。
@@ -566,8 +566,8 @@ degraded 原因文案：
 - 长文本：曲名最长 3 行（On Air）或 2 行（列表）；caption / title 都 `TextOverflow.ellipsis`；元数据 2 行。
 - 安全区：主壳 `SafeArea(bottom:false)` 包顶栏和内容；Tab 栏自带底部 padding；sheet 用 `useSafeArea`；法律页用 `SafeArea`。
 - 键盘：Request 是可滚动页；Report sheet 把 `MediaQuery.viewInsets.bottom` 加到容器的 bottom padding；Settings / Sleep sheet 可滚动。
-- 大字体 / 小屏 / 平板 / 横屏：当前没有专门测试或无实现；见上方 TBD。不要把它当作已保证的兼容性。
-- **没有 lean-launch 的 golden 基线**。`test/visual/goldens/` 是旧版五屏的图，不能作为 lean-launch 视觉依据。
+- 大字体 / 小屏 / 横屏：当前没有专门测试或实现；iOS 构建只支持 iPhone 竖屏。不要把它当作已保证的兼容性。
+- **没有 golden 基线**。当前界面视觉以源码与 token 为设计基线。
 
 ## 12. UI 做 / 不做
 
@@ -599,6 +599,6 @@ degraded 原因文案：
 - `PINNED` 徽标、pin 按钮、`重新制作`、归档 / `随时可播` 筛选、`已归档` 行。
 - 全屏语音 / PCM 声波（真实频谱）、在线人数（`listener_count`）、多语言 UI、`AI-GENERATED` 全大写徽标、`FALLBACK` / `DEGRADED` 徽标。
 - 应用内诊断页、feature flag 面板、`Resync`。这些只在旧组件 / 旧文档中存在，launch 不展示。
-- 私享房 / 多房间、MOSS 语音主持（`ai_dj_live_voice` / `voice_call_in`）、生成队列界面、多语言切换。完整范围外清单见 [README §4](./README.md#4-不在-lean-launch)。
+- 私享房 / 多房间、MOSS 语音主持（`ai_dj_live_voice` / `voice_call_in`）、生成队列界面。完整范围外清单见 [README §4](./README.md#4-不在-lean-launch)。
 
-旧版源码（`app/lib/src/features/{shell,on_air,request,live,queue,library}/`、`app/lib/src/app/radio_app.dart`、`core/audio/pcm_*.dart`、`core/mic/` 等）仍在仓库里但**不会被 `main.dart` 挂载**。
+旧版屏幕、`radio_app.dart`、PCM 与 `core/mic` 源码已从 App 源码树和依赖中移除；`main.dart` 只挂载当前 `LaunchRadioApp`。

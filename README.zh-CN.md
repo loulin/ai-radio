@@ -8,7 +8,7 @@
 
 ## 当前 lean launch 是什么
 
-Midnight FM 是一座共享电台，按时钟驱动的排期播放 AI 生成的曲目。没有账号：无需登录，也不收集姓名或邮箱。收听不需要 token；点歌、举报等写操作使用服务端签发的匿名 guest token 做限流。产品界面文案为英文。
+Midnight FM 是一座共享电台，按时钟驱动的排期播放 AI 生成的曲目。没有账号：无需登录，也不收集姓名或邮箱。收听不需要 token；点歌、举报等写操作使用服务端签发的匿名 guest token 做限流。产品界面文案支持十种语言（默认英文）；具有约束力的法律正文仍以英文提供，并显示本地化提示。
 
 | 方面 | 当前行为 |
 | :--- | :--- |
@@ -32,8 +32,8 @@ Midnight FM 是一座共享电台，按时钟驱动的排期播放 AI 生成的�
 | PCM 流、48 kHz 混音、ducking、WebSocket 房间播放 | 已由 HTTP 时间轴与普通音频文件（`m4a`）替代。除非为旧调试设置 `AI_RADIO_LEGACY_ROOM_API_ENABLED=true`，旧房间写接口返回 `410 LEGACY_API_DISABLED`。 |
 | 私享房 / 切换房间 | `private_room.enabled=false`；launch 只有一座共享电台。 |
 | 独立生成队列页面与等待策略选择 | 不在 launch 界面中。默认关闭实时生成（`live_song_generation.enabled=false`）；显式启用的部署才会有 `queued` 点歌状态。 |
-| 旧五屏 App / 四态 Web | 已挂载的是 `LaunchShell`（三个标签页）与 lean Web 启动应用（On Air 主舞台加 Request、Library 抽屉）。旧屏幕仍留在源码树中，但未挂载。 |
-| 多语言界面 / RTL | launch 界面文案只有英文；旧的 `web/src/i18n/` 消息表属于遗留代码。 |
+| 旧五屏 App / 四态 Web | 已挂载的是 `LaunchShell`（三个标签页）与 lean Web 启动应用（On Air 主舞台加 Request、Library 抽屉）。旧屏幕源码已从 Flutter App 移除。 |
+| 多语言界面 / RTL | launch 支持十种语言：`en`、`zh-CN`、`ja`、`ko`、`es`、`fr`、`de`、`pt`、`ru`、`ar`（阿拉伯语为 RTL）。Settings 提供以各语言原生名称显示的语言选择器，选择本地持久化，也支持 `?lang=`。法律正文保持英文并显示本地化提示。 |
 | 浏览器 WebGPU 生成、付费订阅、cloud live relay、official ACE API | flag 默认 false。 |
 | 账号、跨设备同步、在线听众数 | launch 未实现，也不展示虚构数字。 |
 | 商店链接 | 仅当 `PUBLIC_IOS_STORE_URL` / `PUBLIC_ANDROID_STORE_URL` 是非空 HTTPS URL 时，更新页才显示商店按钮；默认值为空。 |
@@ -125,7 +125,7 @@ cd app && flutter analyze && flutter test
 
 `pnpm -r` 覆盖 `service` 与 `web`；相关脚本存在于根目录、service 与 web 的 `package.json`。`flutter test integration_test/launch_e2e_test.dart -d <device-id>` 会在完成上述 `adb reverse` 后，对本地栈运行 launch 端到端流程。
 
-截至 2026-12-19，该仓库快照通过 `flutter analyze --no-pub`（无问题）、`flutter test --no-pub`（482 passed）、Web 测试（20 个测试文件 / 163 项）和 Web typecheck，Android 与 iOS 模拟器构建成功。当日内部设备记录（不随仓库分发）显示 Android Pixel 8 上的系统媒体键、后台播放与睡眠定时路径已检查，iOS 模拟器回归通过；这些仅是该快照的观测值，不代表其他机器也通过。仍需人工验证的项目包括实体 iPhone 锁屏控件、真实扬声器声音、有线或蓝牙媒体键、来电 / 路由切换打断、真实 15/30/60 分钟到期，以及生产托管、R2、DNS 与商店提交。客户端法务 / 设置文案已同步为无主播、无语音、无麦克风权限的当前口径。
+截至 2026-12-19，该仓库快照通过 `flutter analyze --no-pub`（无问题）、`flutter test --no-pub`（240 passed）、Web 测试（21 个测试文件 / 174 项）和 Web typecheck，Android 与 iOS 模拟器构建成功。当日内部设备记录（不随仓库分发）显示 Android Pixel 8 上的系统媒体键、后台播放与睡眠定时路径已检查，iOS 模拟器回归通过；这些仅是该快照的观测值，不代表其他机器也通过。仍需人工验证的项目包括实体 iPhone 锁屏控件、真实扬声器声音、有线或蓝牙媒体键、来电 / 路由切换打断、真实 15/30/60 分钟到期，以及生产托管、R2、DNS 与商店提交。客户端文案已说明人声（如有）为合成，且没有麦克风录音权限或插件。
 
 ## 文档
 

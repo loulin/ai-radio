@@ -10,7 +10,7 @@
 
 ## 1. 内容来源与定位
 
-- Midnight FM 的曲目是 **AI 生成的音乐**。Wave 1 lean-launch 发布使用已生成曲库（Songbook）轮播；不存在人类主播或人类歌声。
+- Midnight FM 的曲目是 **AI 生成的音乐**。Wave 1 lean-launch 发布使用已生成曲库（Songbook）轮播；没有真人主播或实时来电，人声（如有）是合成人声。
 - 每首曲目的服务端 `is_ai_generated` 字段在 API 中输出；`GET /v1/station/now` 的 `track.is_ai_generated` 为 true（`launch-timeline.service.ts:389-408`）。客户端也默认 `isAiGenerated = true`。
 - 当前默认 `live_song_generation.enabled = false`：文字请求只做曲库语义匹配；不会现场生成新歌。`queued` 的 UI/接口分支仍在，但不属于当前默认路径。
 - **质量现状（重要缺口）**：曲库元数据是自动生成的 title/caption/tag，语义检索是受控词表 + 同义词 + 词重合打分，不是 embedding；无人工听审；库中含多语言演唱、旧标签与模板句式。2026-12-19 的内部运行态盘点（未随仓库分发）曾记录 599 首（99 旧 + 500 新），其中不少曲目语言为中文。该数量是运行时数据，不是产品承诺。
@@ -35,7 +35,7 @@ AI 披露必须在实际路径里可见，不能只放在设置深处。当前�
 
 - 不在同一屏重复堆叠多个 AI 标签（每个主画面一处）。
 - 任何新页面/新内容卡片必须说明 AI 属性；不得宣称真人演唱、真人主播或「现场创作」。
-- 法律页与 Settings 只描述 lean-launch 发布：没有人类主播或人类歌声；`launch_legal_page.dart` 与 `LegalPage.tsx` 明确本版本不提供 voice call-in 或麦克风录音，App 不请求麦克风访问。
+- 法律页与 Settings 只描述 lean-launch 发布：没有真人主播或实时来电，人声（如有）是合成人声；`launch_legal_page.dart` 与 `LegalPage.tsx` 明确本版本不提供 voice call-in 或麦克风录音，App 不请求麦克风访问。
 
 ## 3. 年龄与可接受使用
 
@@ -104,10 +104,10 @@ AI 披露必须在实际路径里可见，不能只放在设置深处。当前�
 2. **元数据一致性**：清理旧标签（如 `ace-music`）、重复 energy 维度、模板化 caption；核对 language/vocal_style 与真实演唱。
 3. **语义检索**：当前词表/同义词方案对复杂表达有限；Library total 可能过大。考虑 embedding + BM25、阈值/分档（"Best match"）、给出 30–50 条真实英文请求回归集。当前均未实现。
 4. **编辑控制**：没有人工队列排序/插播/审核台；只有内部 reschedule/takedown 与 flags，运营 SOP、权限和审计缺失。计划中的排队与紧急下架需补充操作规范。
-5. **内容语言**：当前 UI 全英文，但曲库包含多语言演唱；需决定海外站是否只保留英文/纯音乐，或明示标签/筛选。UI 没有语言/纯音乐筛选控件（虽 API 有 `language` 字段）。
+5. **内容语言**：UI 已支持十种语言，但曲库包含多语言演唱；需决定海外站是否只保留英文/纯音乐，或明示标签/筛选。UI 没有语言/纯音乐筛选控件（虽 API 有 `language` 字段）。
 6. **可发现性**：没有歌词、曲目来源、作者/制作信息页或封面数据；只有 title/caption/tags 与本地氛围图。若要长期运营，建议补单曲详情与来源说明，并考虑分享落地加 "Request it again"（未实现）。
 7. **安全审核**：内容过滤是有限词表；无模型审核/人工复审。需要确定在实时生成如果重新开启前的审核与投诉响应流程。
-8. **法律一致性**：Web 与 Native 隐私政策/条款版本差异、Native Request 缺少公开广播提醒等，见 PRD §11。
+8. **法律一致性**：Web 与 Native 的隐私政策/条款正文仍是两套写法；修改其中一套时必须同步审查另一套，见 PRD §11。
 
 ## 8. 证据索引
 

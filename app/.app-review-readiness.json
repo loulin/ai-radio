@@ -1,0 +1,23 @@
+{
+  "build": "1.0.0 (1)",
+  "checked_on": "2026-12-19",
+  "enforce": false,
+  "checks": {
+    "demo_account": "n/a",
+    "live_backend": "fail",
+    "review_notes": "todo",
+    "screenshots_match_build": "todo",
+    "account_deletion_device_test": "n/a",
+    "privacy_labels_match_runtime": "todo",
+    "iap_reachable_by_reviewer": "n/a"
+  },
+  "notes": {
+    "demo_account": "n/a: there is no account or sign-in. Listening, requests and reports use at most an anonymous guest pass.",
+    "live_backend": "2026-12-19: public DNS over HTTPS returns NXDOMAIN for radio.lodejs.org, radio-api.lodejs.org and radio-cdn.lodejs.org, so the release origins cannot be reached. Restore the public endpoints and retest before upload.",
+    "review_notes": "Draft is in docs/mobile/app-store-submission.md section 3. Still needs the physical-device recording URL, actual production provider details, and the final App Store Connect check.",
+    "screenshots_match_build": "No screenshots captured from the release iPhone build yet.",
+    "account_deletion_device_test": "n/a: no account creation, so there is no account deletion flow.",
+    "privacy_labels_match_runtime": "App Privacy has not been completed in App Store Connect. Reconcile it with the runtime map and manifest before submission.",
+    "iap_reachable_by_reviewer": "n/a: no in-app purchases, subscriptions or paid content."
+  }
+}

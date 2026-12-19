@@ -2,7 +2,7 @@
 
 > **状态**：lean-launch · 截至 2026-12-19。
 > **范围**：`lib/main.dart` 挂载的 `LaunchRadioApp` / `LaunchShell`，对应 `features/launch/`、`core/launch/`、`core/audio/radio_audio_handler.dart` 的当前行为。UI 结构、token 与文案见 [UI 设计规范](./ui-spec.md)；产品范围见 [PRD](../product/prd.md) 与 [交互规范](../product/interaction-spec.md)。
-> **约定**：`已验证` = 仓库测试有断言（2026-12-19 快照 `flutter test --no-pub` 482 passed）；`设计基线` = 规范要求但无 launch 专用断言；`TBD` = 未确认。任何开发机请自行重跑测试。
+> **约定**：`已验证` = 仓库测试有断言（2026-12-19 快照 `flutter test --no-pub` 240 passed）；`设计基线` = 规范要求但无 launch 专用断言；`TBD` = 未确认。任何开发机请自行重跑测试。
 
 ## 1. 体验原则
 
@@ -418,7 +418,7 @@ error --15s 定时 / Try again--> loading → …
 
 ## 14. 未验证 / TBD
 
-- 393×852 launch 界面的 golden 没有；`test/visual/goldens/` 属于旧版五屏。当前视觉布局是源码与 token 的设计基线。
+- 393×852 launch 界面的 golden 没有。当前视觉布局是源码与 token 的设计基线。
 - 动态字体 / `textScaler` 放大、小屏、平板、横屏的布局未断言；Library 未套 `maxWidth 520`（宽屏 TBD）。
 - 读屏器（TalkBack / VoiceOver）实际播报顺序未做设备验证；只有 `Live progress` 的语义有断言，其它语义来自代码。
 - 真实等待 15 / 30 / 60 分钟到期未在设备验证（用 45 秒 debug 选项验证了同一 timer / fade / pause 代码路径）。
@@ -427,4 +427,4 @@ error --15s 定时 / Try again--> loading → …
 
 这些边界不影响上文所列自动化断言；任何新实现或验收不得把 TBD 当作已确认行为。
 
-完整的范围外清单见 [README §4](./README.md#4-不在-lean-launch)：AI 主播 暖暖、连麦、PCM、私享房、MOSS、生成队列 UI、五屏 / 四 Tab、多语言 UI 等全部 **不在 lean-launch**。
+完整的范围外清单见 [README §4](./README.md#4-不在-lean-launch)：AI 主播 暖暖、连麦、PCM、私享房、MOSS、生成队列 UI、五屏 / 四 Tab、多语言以外的已退役能力等全部 **不在 lean-launch**。

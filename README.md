@@ -8,7 +8,7 @@
 
 ## What the lean launch is
 
-Midnight FM is a single shared radio station whose clock-driven schedule plays AI-generated tracks. There is no account: no sign-in, name or email. Listening needs no token; write actions use a server-issued anonymous guest token for rate limits. Product UI copy is English only.
+Midnight FM is a single shared radio station whose clock-driven schedule plays AI-generated tracks. There is no account: no sign-in, name or email. Listening needs no token; write actions use a server-issued anonymous guest token for rate limits. The product UI is available in ten languages (English by default); binding legal texts remain in English with a localized notice.
 
 | Area | Current behaviour |
 | :--- | :--- |
@@ -33,7 +33,7 @@ Exact launch labels include `On Air`, `Request`, `Library`, `Songbook`, `Browse`
 | Private rooms / room switching | `private_room.enabled=false`; the launch uses one shared station. |
 | Separate generation-queue screen and wait-policy selection | Not in the launch UI. Live generation is disabled by default (`live_song_generation.enabled=false`); a `queued` request status exists for deployments that explicitly enable it. |
 | Old five-screen app / four-state Web | The mounted clients are `LaunchShell` (three tabs) and the lean Web launch app (On Air stage plus Request and Library drawers). Legacy screens remain in the tree but are unmounted. |
-| Multi-language UI / RTL | Launch UI copy is English only. The old `web/src/i18n/` messages are legacy. |
+| Multi-language UI / RTL | Ten launch locales: `en`, `zh-CN`, `ja`, `ko`, `es`, `fr`, `de`, `pt`, `ru`, `ar` (Arabic is RTL). Settings offers a native-name language picker; the choice persists locally and can be set with `?lang=`. Legal body text stays English with a localized notice. |
 | Browser WebGPU generation, paid subscription, cloud live relay, official ACE API | Flags default to false. |
 | Account, cross-device sync, listener count | Not implemented in the launch; no fake numbers. |
 | Store links | The update gate shows a store button only when `PUBLIC_IOS_STORE_URL` / `PUBLIC_ANDROID_STORE_URL` is a non-empty HTTPS URL. Defaults are empty. |
@@ -125,7 +125,7 @@ cd app && flutter analyze && flutter test
 
 `pnpm -r` covers `service` and `web`; scripts exist in the root, service and web `package.json`. `flutter test integration_test/launch_e2e_test.dart -d <device-id>` exercises the launch flow against the local stack after the `adb reverse` commands above.
 
-As of 2026-12-19, the repository snapshot passed `flutter analyze --no-pub` (clean), `flutter test --no-pub` (482 passed), web tests (20 files / 163 tests) and web typecheck; Android and iOS simulator builds succeeded. Same-day internal device records (not distributed with the repository) report Android Pixel 8 checks for system media keys, background playback and the sleep-timer path, plus an iOS simulator regression pass; these are observations for that snapshot, not a claim about other machines. Still manual-only: physical iPhone lock-screen controls, real speaker sound, wired or Bluetooth media keys, call/route interruptions, a real 15/30/60 minute expiry, and production hosting, R2, DNS and store submission. In-app legal/settings wording was reconciled with the no-host/no-voice/no-microphone launch in the same pass.
+As of 2026-12-19, the repository snapshot passed `flutter analyze --no-pub` (clean), `flutter test --no-pub` (240 passed), web tests (21 files / 174 tests) and web typecheck; Android and iOS simulator builds succeeded. Same-day internal device records (not distributed with the repository) report Android Pixel 8 checks for system media keys, background playback and the sleep-timer path, plus an iOS simulator regression pass; these are observations for that snapshot, not a claim about other machines. Still manual-only: physical iPhone lock-screen controls, real speaker sound, wired or Bluetooth media keys, call/route interruptions, a real 15/30/60 minute expiry, and production hosting, R2, DNS and store submission. The app declares synthetic vocals and no live human hosts, and ships no microphone-recording permission or plugin.
 
 ## Documentation
 

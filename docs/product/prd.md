@@ -21,7 +21,7 @@
 
 ### 1.1 目标用户与使用情境
 
-- **受众**：英文界面的 18 岁以上成年听众（Welcome 脚注与法律页的 `18+ only`）；海外 lean launch 不承诺多语言。
+- **受众**：18 岁以上成年听众（Welcome 脚注与法律页的 `18+ only`）；界面支持十种语言（英文默认，阿拉伯语 RTL），法律正文保持英文并显示本地化提示。
 - **不要求**：账号、姓名、邮箱、个人资料或付费（`paid_subscription` 默认关闭）。
 - **典型情境**：睡前；夜间通勤；独处或低注意力时的背景播放；想给公共节目留一个「今晚想听的感觉」。
 
@@ -108,11 +108,11 @@
 | :--- | :--- |
 | AI 主持人「暖暖」、语音人格、会说话的主播 | **NOT in current launch**。无可听 host、无 MOSS 会话；法律与 Settings 不宣称 host/voice，法律说明本版本不提供 voice call-in 或麦克风录音、不请求麦克风访问。 |
 | 连麦 / 语音点歌 / 麦克风 / 实时语音对话 | **NOT in current launch**。`voice_call_in`、`ai_dj_live_voice` 默认关闭，launch UI 无入口。 |
-| PCM / WebSocket 直播流、旧房间实时事件 | lean-launch 用 `/v1/station/now` + CDN HTTP 音频文件；旧代码仍在仓库，但入口不挂载。 |
+| PCM / WebSocket 直播流、旧房间实时事件 | lean-launch 用 `/v1/station/now` + CDN HTTP 音频文件；旧代码与依赖已从 App 移除。 |
 | 私人房间 / 独立电台 | **NOT in current launch**。 |
 | 生成队列 UI、生成进度、等待策略 `wait` / `old_first`、实时 AI 生成 | **NOT in current launch**；默认生成关闭；`queued` 分支不是默认用户路径。 |
 | 旧 5 屏 / 4 tab 信息架构 | 退役；Native 当前为 Welcome + 3 tabs（On Air/Request/Library）+ modal sheets。 |
-| 多语言 UI（10 种语言） | **NOT in current launch**；launch UI 固定英文。 |
+| 多语言 UI（10 种语言） | **已支持**：`en`、`zh-CN`、`ja`、`ko`、`es`、`fr`、`de`、`pt`、`ru`、`ar`；Settings 可选择、本地持久化，`?lang=` 可覆盖；阿拉伯语 RTL；法律正文英文。 |
 | Seek、跳过、上一首、播放队列页、歌词、下载、预听/试听 | **NOT in current launch**；只有只读进度与 `Up next` 文本。 |
 | 在线人数 / 社交 presence | 未实现；不显示假数字。 |
 | 账号、登录、跨设备资料、付费订阅 | 无。 |
@@ -160,12 +160,12 @@
 | FR-12 | 睡眠定时 15/30/60（debug 45s）；显示 `Sleep timer · MM:SS` 与取消；最后 30s 线性淡出；到点暂停且不自动重连；手动播放恢复全音量并重取直播；取消恢复音量。 | 已实现：`launch_sleep_timer_sheet.dart:11-169`、`timeline_controller.dart:466-571`、`1479-1553`；`timeline_sleep_timer_test.dart`。 |
 | FR-13 | 分享当前曲目/请求结果：`webOrigin` + `/?track=<uuid>`；Native 调 OS 分享；Web 用 Web Share 或复制链接；失败有可见反馈。 | 已实现：`launch_links.dart:7-48`、`launch_on_air_view.dart:37-71`、`web/src/launch/share.ts`。 |
 | FR-14 | 分享落地：`/?track=<uuid>` 调 `/v1/tracks/:id`；显示标题/caption/时长/声线（如可读）、AI 标注、是否 On air；`Listen live`；下播仍可解析；下架/不可用明确失败。 | 已实现：`TrackLanding.tsx`、`launch-request.service.ts:948-970`。 |
-| FR-15 | Settings：仅 AI 告知、Privacy、Terms、Support 邮箱、版本；无 ops 术语、无账号、无语言切换；法律页为全屏英文阅读页。 | 已实现：`launch_settings_sheet.dart`、`launch_legal_page.dart`；`launch_shell_test.dart`。 |
+| FR-15 | Settings：AI 告知、Privacy、Terms、Support 邮箱、Version、Language 选择（10 种语言）；无 ops 术语、无账号；法律页为全屏英文阅读页并显示本地化提示。 | 已实现：`launch_settings_sheet.dart`、`launch_language_sheet.dart`、`launch_legal_page.dart`；`launch_localization_test.dart`。 |
 | FR-16 | 举报：On Air More 或 Library 行 More 进入；6 个原因无预选；详情 ≤1000；成功后显示参考号；失败留在表单。 | 已实现：`launch_report_sheet.dart`、`launch_shell_test.dart`。 |
 | FR-17 | 维护门显示配置消息；版本门显示版本并可点商店链接（仅 URL 非空）或邮件支持；都有 `Check again`；自动解除/重试后回电台。 | 已实现：`launch_shell.dart:854-1016`。 |
 | FR-18 | 配置/bootstrap 缓存、离线安全默认与 fallback；回前台刷新配置；播放错误/门控变化触发静默配置刷新。 | 已实现：`launch_bootstrap.dart:446-488`、`launch_flags.dart:839-949`、`launch_shell.dart:163-186`。 |
 | FR-19 | 后台/系统媒体：Android 前台服务、iOS audio 后台模式；Now Playing 显示标题、caption、时长、来源；仅 Play/Pause（无 seek/skip）；缓冲/重连保持播放意图但暂停后不自动重启；中断不自动恢复。 | 已实现：`main.dart:24-45`、`radio_audio_handler.dart`、`just_audio_timeline_port.dart:240-271`；真机边界见 `9`。 |
-| FR-20 | 不显示在线人数、无广告、无 analytics SDK；固定英文；无生成队列、多语言切换。 | 代码搜索与 `3.3`。 |
+| FR-20 | 不显示在线人数、无广告、无 analytics SDK；无生成队列；界面支持十种语言（见 FR-15）。 | 代码搜索与 `3.3`。 |
 
 ## 6. 信息架构（摘要）
 
@@ -188,14 +188,14 @@
 | 数据与隐私 | 无账号；guest token 30 天（Native Keychain/Keystore；Web HttpOnly cookie）；请求文本 ≤300、举报详情 ≤1000 被保存；限流用带密钥的 IP 日哈希；Liked/Recent 仅本设备，随卸载/清站点数据消失。 | `guest_session.dart`、`guest-token.ts:4`、`launch-validation.ts`、法律正文。 |
 | 内容合规 | 18+ only；AI-generated 披露；提交文本先过内容过滤（CSAM/性暴力、自残指导、暴力/恐怖、仇恨、真人歌手模仿等词表）。 | `content-filter.ts`、`launch_legal_page.dart:44-131`。 |
 | 无障碍（设计意图） | 关键控件有显式语义标签；进度播报为 `Live progress` 而非 seek；触控目标多用 44×44；Web 进度用 `role="progressbar"` 与 live value text。**无完整 WCAG 审计；TBD。** | 各视图 Semantics；`RadioRoom.tsx:339-356`。 |
-| 本地化 | 仅英文 UI；无语言切换；无 RTL。 | launch 视图源码无 i18n。 |
+| 本地化 | 十种语言，英文默认；Settings 语言选择、本地持久化、`?lang=`；阿拉伯语 RTL；法律正文保持英文并有提示。 | `launch/i18n.tsx`、`app/lib/src/i18n/`、catalog 测试。 |
 | 遥测 | launch 客户端代码未发现 analytics/telemetry SDK 调用；法律页声明不出售数据、无跨上下文广告追踪。无独立合规认证。 | 静态搜索；法律文本。 |
 
 ## 8. 内容、AI 与政策（摘要）
 
 - 所有曲目都来自 AI 生成曲库；Welcome、On Air、Request、Library、Settings、落地页均披露。详见 [content-and-policy.md](./content-and-policy.md)。
 - 18+ 要求出现在 Welcome 脚注与法律页，不做阻塞复选框或年龄验证；商店/地区年龄分级合规为开放项（`11`）。
-- 点歌文字会被服务端保存并可进入公共节目；Web Request drawer 已有公开广播提醒，Native Request 尚无该提醒（`11`）。
+- 点歌文字会被服务端保存并可进入公共节目；Web Request drawer 与 Native Request 输入框上方均提示可能公开广播、不要填写个人信息。
 - 报告由服务端保存为 `received`；运营可通过内部受保护的下架接口处理，客户端没有审核后台。下架曲目从 station now、曲库、请求匹配、分享元数据与 CDN 排除。
 - 非 AI 的人工策展/用户投稿内容不在 lean-launch 发布。
 
@@ -227,12 +227,12 @@
 - [ ] Liked/Recent：仅本设备；Recent 达阈值后进入、去重、新到旧、≤20；卸载/清除后消失；UI 明示 `saved on this device only`；损坏数据不崩溃。
 - [ ] 分享：On Air/请求结果地址 `webOrigin/?track=<uuid>`；caption 空/非空时文案正确；Web Share 失败/Abort 的 fallback 与提示正确；落地页下播后仍可解析、显示 On air now、`Listen live` 进入直播。
 - [ ] 举报：6 原因无预选；详情选填 ≤1000；失败留表单；成功显示参考号；`report_button` 关闭时入口消失；未选原因不可提交。
-- [ ] Settings/Legal：仅 AI 告知、Privacy、Terms、支持邮箱、版本；可返回；无语言/账号/调试入口。
+- [ ] Settings/Legal：AI 告知、Privacy、Terms、支持邮箱、Version 与 Language 选择；可返回；无账号/调试入口。
 - [ ] 维护/更新门：消息与配置相符；清除后自动回直播；低于最低支持版本被挡住；仅 URL 非空显示商店按钮；`Check again` 与邮件可用。
 - [ ] 配置/离线：冷启动用缓存；失败退避不闪 loading；回前台立即刷新；bootstrap/config 失败不崩溃、不开高成本能力。
 - [ ] 媒体/后台：Now Playing metadata 与当前曲目/来源同步；Remote Play/Pause 走 strict-live；seek/skip 被忽略；缓冲/重连保持播放意图；暂停/睡眠到期后任何回调都不能自动开播；真机验证通过（Pixel 8 / Android 17 的媒体键、FGS、wake lock 已有 2026-12-19 记录；实体耳机/蓝牙与物理 iPhone 仍为人工未验证项）。
-- [ ] 无 analytics SDK；无假在线人数；无多语言；无已退役入口。
-- [ ] 文档一致性：Native Request 公共广播提醒补齐或书面接受；`max_per_token_per_day` 的契约/实际行为一致（见 `11`）。
+- [ ] 无 analytics SDK；无假在线人数；无已退役入口。
+- [ ] 文档一致性：`max_per_token_per_day` 的契约/实际行为一致（见 `11`）。
 
 ## 11. 已知缺口与建议开放问题
 
@@ -246,7 +246,7 @@
 **产品与文案不一致**
 
 3. **Web 与 Native 信息架构/细节不一致**：Native 是 3 tabs + modal sheets；Web 是 On Air 主舞台 + Request/Library/Settings drawer、无底部 tabs。Native 记住 Welcome，Web 不记住。Native Recent 阈值 5s，Web 3s。Web Request 保留可选 `More options`（Style or voice / Language / Length）与不同快捷想法；Native Request 只有 prompt。Web 有音量滑杆，Native 只有 mute。Web Settings/Legal 文案与版本显示方式不同。需要决定统一，或长期标注平台差异。
-4. **Native Request 没有公开广播/勿填个人信息提醒**；Web drawer 有 `Requests are text only... may be broadcast publicly`。两者应一致；建议补进 Native。
+4. **Request 公开广播提醒**：Native 在启用 Request 时于输入框上方显示 `Your request may shape the public broadcast. Please don't include personal details.`；Web drawer 保留自身提示。后续改文案时两处要同步审查。
 5. **已关闭（2026-12-19）**：旧 host/voice 措辞已清理。Settings 与 Legal 只描述 AI 生成的音乐、歌词与字幕，并明确本版本不提供 voice call-in 或麦克风录音、不请求麦克风访问。
 6. **版本号硬编码**：Native Settings 显示 `Version 1.0.0 (1)`，来自 `launchAppVersion` 常量而非构建号；发布前对齐。
 7. **曲库内容/语义检索**：当前是词表 + 受控标签 + 同义词打分（`library-match.ts`），不是 embedding；Library total 可能很大；曲库含多语言演唱与旧元数据；无人工听审、无歌词/来源说明。需要团队做抽听、标签清理、阈值管理和旧曲去留决策。

@@ -30,7 +30,7 @@ Splash（Tuning in…）
 
 - 默认 tab：`On Air`。Request tab **始终存在**，即使 `text_song_request` 关闭（页面显示不可用说明）。Library tab 只在 `library_browse.enabled` 为真时出现；若正停在 Library 而该 flag 变 false，effectiveTab 回退到 On Air（`launch_shell.dart:263-281`）。
 - 三个 tab 懒加载：Request/Library 首次进入才构建；切 tab 不重建（`_visited` + `IndexedStack`）。已输入的文字、结果与搜索状态保留。
-- 顶栏右侧只有 Settings 图标（语义 label `Settings`）。无菜单、语言、账号、通知、debug 入口。
+- 顶栏右侧只有 Settings 图标（语义 label 为本地化后的 Settings；默认英文）。无菜单、账号、通知、debug 入口。
 - 覆盖层：On Air More bottom sheet、Sleep timer sheet、Settings sheet、Report sheet；法律页为全屏压栈页面（paper 表面），返回回触发页。
 
 ### 1.2 三个顶层领域
@@ -226,6 +226,7 @@ error ──每 15s 自动 / Try again──→ loading 或 retry → …
 | :--- | :--- |
 | 标题 | `Request a song` |
 | 说明 | `Tell us what you want to hear in the quiet hours. A feeling, a scene, a line — we'll find it a place on the air.` |
+| 公开广播提醒 | `Your request may shape the public broadcast. Please don't include personal details.`（启用 Request 时显示在输入框上方） |
 | 输入框 | 多行，最多 300 字符；空或 >300 不可提交；hint `A slow song for a rainy drive home…` |
 | 快捷想法 | `Sunlit acoustic folk` → `Morning sunlight acoustic indie folk`；`Rainy lo-fi` → `Rainy midnight lo-fi for studying`；`Coming home` → `A warm song about coming home` |
 | 提交 | `Send request`（loading `Sending request…`），提交中/空/超长 disabled |
@@ -348,14 +349,14 @@ error ──每 15s 自动 / Try again──→ loading 或 retry → …
 | 版本 | `Version {launchAppVersion} (1)` |
 
 - 默认 `supportEmail` = `radio-support@lodejs.org`，可由 bootstrap `legal.support_email` 覆盖。
-- 无语言、账号/登出、通知、缓存、debug、其它设置。
+- 无账号/登出、通知、缓存、debug、其它设置。
 
 ### 10.2 Legal（`launch_legal_page.dart`）
 
 - 全屏英文，paper 表面；标题 `Privacy Policy` 或 `Terms of Use`；`Last updated: December 2026`；返回 `Back`；eyebrow `Midnight FM · Legal`；页脚 `Midnight FM · AI-generated music · 18+ only` + `Contact: {email}`。
 - Privacy 覆盖：18+ only；收听技术日志；无账号/姓名邮箱；请求文字 ≤300 与 guest pass 在设备安全存储；举报原因/详情 ≤1000；IP 哈希限流；`Voice call-in and your microphone` 不在本版本且不请求麦克风权限；AI 生成内容；基础设施供应商；数据权利与 email；Liked/Recent 仅设备。
 - Terms 覆盖：18 岁资格；服务是 live broadcast（进度只读、暂停后 play 重新加入当前点）；AI 内容与个人非商业许可；请求文字许可与禁止内容；举报；使用限制；免责声明；责任限制；变更；联系。
-- 法律正文的 AI 措辞已与无主播现实同步：`All music and captions ... There are no human hosts or human voices.`
+- 法律正文的 AI 措辞与当前实现一致：`All vocals are synthetic; there are no live human hosts or live callers.`
 - Web 用独立 `/privacy`、`/terms` 与另一套 LegalPage 文案；与 Native 不完全相同。
 
 ### 10.3 Report sheet（`launch_report_sheet.dart`）
@@ -428,7 +429,7 @@ error ──每 15s 自动 / Try again──→ loading 或 retry → …
 6. Library：初载→列表→搜索→空结果→load more 失败→retry；Liked/Recent 空态与本地声明；行 `Request` busy/成功/错误；爱心后切到 Liked 可见；无预览播放。
 7. 分享 URL/title/caption：Native 用注入 share service 验证调用一次；Web `?track` 在曲目下播后仍成功、`Listen live` 生效。
 8. Report：未选理由 disabled；选理由→Submit→成功文案+Ref；失败留表单；再开无残留。
-9. Settings 只有 `10.1` 的块；无 ops/账号/语言/debug 文案。
+9. Settings 只有 `10.1` 的块及 Language 行；无 ops/账号/debug 文案。
 
 ## 15. 证据索引
 

@@ -21,6 +21,7 @@
 | [UX 规范](./mobile/ux-spec.md) | 信息架构、入口与门流程、严格直播状态模型与交互流程。 |
 | [技术方案](./mobile/technical-plan.md) | 依赖、接口、工程目录与验收命令。 |
 | [QA 计划](./mobile/qa-plan.md) | 测试分层、状态矩阵与发布质量门槛。 |
+| [App Store 提交核对](./mobile/app-store-submission.md) | iPhone 构建身份、App Privacy 答案、审核备注、出口合规与提审前人工门禁。 |
 
 ## 3. 视觉与体验（当前）
 
@@ -51,7 +52,7 @@
 
 - [产品顶层 README（English）](../README.md) · [产品顶层 README（简体中文）](../README.zh-CN.md)
 - [Flutter App README](../app/README.md)
-- [ASSETS.md](../app/ASSETS.md) — 字体、图片与 Golden 来源说明。
+- [ASSETS.md](../app/ASSETS.md) — 字体、背景与媒体封面来源说明。
 
 ## 6. 维护约定
 

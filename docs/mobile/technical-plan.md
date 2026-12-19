@@ -18,7 +18,7 @@
 | 测试 | `flutter_test`、`integration_test`、`fake_async ^1.3.3`、`flutter_lints ^6.0.0` | `pubspec.yaml` |
 | 模型 | 手写不可变 Dart 类与显式 JSON 校验；无 `build_runner` / 代码生成步骤 | `launch_api.dart`、`launch_json.dart` |
 
-`web_socket_channel`、`record`、`flutter_pcm_sound` 仍留在依赖与旧源码中，但不在当前入口的 import / 调用链里；不要据此把它写成现行架构。当前没有 Node / Python / PostgreSQL 客户端依赖。
+发布依赖不包含已退役的 `web_socket_channel`、`record`、`flutter_pcm_sound`；相应的旧源码也不在 `app/lib` 中。当前没有 Node / Python / PostgreSQL 客户端依赖。
 
 ### 1.1 模块地图
 
@@ -40,7 +40,6 @@
 | `lib/src/features/launch/*.dart` | 门禁、三 Tab 外壳、On Air / Request / Library、报告 / 设置 / sleep timer 面板 |
 | `lib/src/design_system/*` | 主题 token 与纯表现组件 |
 | `test/core/launch/`、`test/core/audio/`、`test/features/launch/` | 当前路径的单测、Widget 与 fake 基座 |
-| `test/features/{on_air,request,live,queue,library}`、`test/core/{room,mic,audio}` 的旧文件、`test/visual/goldens/` | legacy 未挂载套件 / 旧五屏 golden；仍会被 `flutter test` 收集，但不是 lean-launch 验收面 |
 
 ## 2. 编译配置、启动与发布门禁
 
@@ -53,7 +52,7 @@
 | `AI_RADIO_CDN_ORIGIN` | `http://127.0.0.1:3300` | `https://radio-cdn.lodejs.org` | 同上 |
 | `AI_RADIO_WEB_ORIGIN` | `http://127.0.0.1:3320` | `https://radio.lodejs.org` | 同上 |
 
-`LaunchEnvironment.fromEnvironment` 在 release 下拒绝非 HTTPS 的 bootstrap / api / cdn / web；origin 类地址必须 host 有效、无 userInfo、无 path（除 `/`）、无 query / fragment；bootstrap URL 可带路径。`AppConfig` 的 `AI_RADIO_CONTROL_URL` / `AI_RADIO_MEDIA_URL` / `AI_RADIO_ROOM_SLUG` 是 legacy，不属于当前启动。
+`LaunchEnvironment.fromEnvironment` 在 release 下拒绝非 HTTPS 的 bootstrap / api / cdn / web；origin 类地址必须 host 有效、无 userInfo、无 path（除 `/`）、无 query / fragment；bootstrap URL 可带路径。当前启动只读 `launch_bootstrap.dart` 中的 `AI_RADIO_BOOTSTRAP_URL` / `AI_RADIO_API_ORIGIN` / `AI_RADIO_CDN_ORIGIN` / `AI_RADIO_WEB_ORIGIN`。
 
 ### 2.2 bootstrap.json
 
@@ -163,11 +162,11 @@ iOS 模拟器可直接用 `127.0.0.1` 访问宿主。E2E 从 `LaunchRadioApp` �
 ### 5.3 已执行的静态与测试证据（2026-12-19 文档复核）
 
 - `flutter analyze --no-pub`：`No issues found!`。
-- `flutter test --no-pub --reporter=compact`：`+482: All tests passed!`。这是**完整**套件数，包含仍在仓库中的 legacy 单测 / 旧五屏 golden；它们不是 lean-launch 页面的验收证据。
+- `flutter test --no-pub --reporter=compact`：`+240: All tests passed!`。这是当前 lean-launch 测试与 App Store 配置回归的完整套件数。
 - 真机 / 模拟器2026-12-19 内部设备验证记录（未随仓库分发）；未完成的手工项见 `qa-plan.md`。
 
 ## 6. 交付状态与已知边界
 
 lean-launch 实现以 lean launch 为单一现状：/v1 请求、三 Tab、严格直播、匿名 guest、本地 Liked / Recent、sleep timer、分享、举报、可选的曲库 / 请求 / 举报 flags 与更新门禁均已接通；旧架构能力见 `architecture.md` 第 9 节，不得写成已交付。发布前仍需在物理设备上完成音频可听性、实体耳机 / 蓝牙媒体键、来电与路由切换、实体 iPhone 锁屏控制、真实 15 / 30 / 60 分钟 sleep 到期、release / profile 构建等检查；没有真实 iPhone / 蓝牙 / CI 自动化时不得写“已验证”。
 
-已知限制：服务端匹配是受控词表 + 同义词 + 词面权重（`service/src/modules/launch/library-match.ts`），不是向量语义模型；当前曲库 / 推荐结果的相关性需人工抽检。封面位是内置 3 张策划图按 trackId 稳定哈希选择，不是服务端封面。sleep timer / 音量 / mute 不持久化，进程被杀后丢失；bootstrap / flags / fallback 缓存是恢复线索而非服务端事实。`launchAppVersion` 是代码常量，设置页版本显示与商店版本可能漂移。`flutter test` 中包含 legacy 用例，不能把总数当作 lean-launch 的覆盖人数。
+已知限制：服务端匹配是受控词表 + 同义词 + 词面权重（`service/src/modules/launch/library-match.ts`），不是向量语义模型；当前曲库 / 推荐结果的相关性需人工抽检。封面位是内置 3 张策划图按 trackId 稳定哈希选择，不是服务端封面。sleep timer / 音量 / mute 不持久化，进程被杀后丢失；bootstrap / flags / fallback 缓存是恢复线索而非服务端事实。`launchAppVersion` 是代码常量，设置页版本显示与商店版本可能漂移。`flutter test` 只收集当前 launch / audio / design-system 测试与 App Store 配置回归测试。
