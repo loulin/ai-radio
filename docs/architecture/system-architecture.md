@@ -1,5 +1,7 @@
 # AI Radio 系统架构设计
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 ## 1. 总体拓扑
 
 系统采用 **控制面与媒体/推理面分离** 的双服务模块化架构，配合独立的 PostgreSQL 持久化存储与可替换的音频资产存储层：
@@ -112,6 +114,6 @@ flowchart TB
 
 | 阶段 | 部署形态 | 基础设施升级点 |
 | :--- | :--- | :--- |
-| **v1（单机模块化双服务）** | 本机/单节点运行：1 个 NestJS 进程 + 1 个 Python Media/ACE Worker + PostgreSQL + 本地目录存储 | 复用 `playground` 现有 `infra-platform` PostgreSQL 网络 |
+| **v1（单机模块化双服务）** | 单节点本地运行（开发机或服务器）：1 个 NestJS 进程 + 1 个 Python Media/ACE Worker + PostgreSQL + 本地目录存储 | 复用 `playground` 现有 `infra-platform` PostgreSQL 网络 |
 | **v2（小规模多房间）** | 多 Room 实例 + 多 ACE Worker + 独立 Media Gateway；引入 Redis Pub/Sub 做跨实例 WS 广播 | 接入 `platform/iam` 实现用户级配额与收藏 |
 | **v3（大规模分发）** | GPU Worker 弹性池 + S3/OSS 对象存储 + HLS/LL-HLS 或 WebRTC SFU 边缘扇出 + ACE 流式 PCM 快速通道 | 按房间类型支持私享房限额与计费 |

@@ -1,131 +1,120 @@
 # Midnight FM Flutter App QA 计划
 
-本文件定义移动端 v1 的质量门槛、测试分层、状态矩阵与验收口径。测试结果属于单次执行产物，只写会话回复，不提交到仓库。
+> 状态：lean-launch 实现 · 截至 2026-12-19
+> 范围：`products/ai-radio/app` 的三 Tab launch 客户端。此前五屏 / 四 Tab、连麦、PCM、生成队列的验收矩阵不适用于 lean-launch 发布；请勿把旧 golden 或旧页面测试当作当前验收。
 
 ## 1. 质量门槛
 
-- `flutter analyze`：0 errors / 0 warnings（允许的 lint 例外需在代码中说明）。
-- `flutter test`：全部通过；包含模型、状态机、Widget 与 Golden 测试。
-- Golden 基线覆盖 5 个主屏幕 + 至少 4 个关键异常态，基准 393×852、devicePixelRatio 1。
-- iOS Simulator 与 Android Emulator 至少各启动一次，五屏与主流程可操作。
-- 真机音频验证：开始收听 1.5 秒内出声、连续 3 分钟无爆音/断流；断网恢复后可继续。
-- 公开安全：直播页与连麦页明确标注「AI 主播」；点歌前说明内容会进入公开歌单；连麦授权前说明语音用途与敏感信息边界。
-- 无 P0 缺陷未关闭；P1 有明确说明与规避。
+1. 静态与自动测试：`cd products/ai-radio/app && flutter analyze --no-pub` 无 issue；`flutter test --no-pub` 全部通过。2026-12-19 文档复核的实测结果是 **482 tests passed**（完整套件，包含未挂载 legacy 用例）。不要把旧数字、旧五屏 golden 通过数或 legacy 测试数当作 lean-launch 覆盖证明。
+2. lean-launch 关键路径在 `test/core/launch/`、`test/core/audio/`、`test/features/launch/` 有自动化：bootstrap / flags / 门禁、时间线、sleep、guest、Liked / Recent、just_audio port、audio_service handler、暂停锁存、封面缓存。
+3. 发布签核必须包含真机验证，而不只是 `flutter test`：Android 真机（已记录基线：Pixel 8 / Android 17 debug APK）与至少一台物理 iPhone；实体扬声器 / 耳机、蓝牙媒体键、来电与路由中断、锁屏控制在 CI 中无法证明。没有完成的项必须写“未验证”，不能写“通过”。
+4. P0 = 0；未关闭的 P1 必须有影响、规避方式与负责人。Round 5 的 Android 系统媒体键 P0 在 Pixel 8 上已通过（2026-12-19 内部设备验证记录，未随仓库分发）；F1（session 激活被拒却仍宣称为 playing）已修复并有回归测试。
 
 ## 2. 测试分层
 
-| 层 | 工具 | 覆盖 |
+| 层 | 工具 / 入口 | 当前覆盖 |
 | :--- | :--- | :--- |
-| 单元 | `flutter_test` + 纯 Dart | 模型解析、时长/曲目号/ETA 格式化、状态 reduce、错误映射 |
-| Widget | `flutter_test` + `ProviderScope` overrides | 页面结构、按钮状态、交互回调、无网络下有清晰状态 |
-| Golden | `matchesGoldenFile` | 五屏在基准尺寸上的视觉；深/纸表面的对比度；文本放大 |
-| 集成（可自动化）| Flutter integration_test / 驱动脚本 + 运行中的 `service`/`media-worker` | 真 REST/WS、播放流、点歌、连麦租约 |
-| 手工真机 | iOS / Android | 权限、音频焦点、后台上限、网络切换、设备差异 |
+| 单元（纯逻辑） | `flutter_test` | `ServerClock` / 位置数学 / 边界决策 / fallback 周期、API DTO 校验、flags / bootstrap 解析与 TTL、sleep 计时、guest token、本地库 |
+| 受控集成（fake 驱动） | `flutter_test` + `fakeAsync` + provider override | `TimelineController` 与 fake `TimelineAudioPort`；`JustAudioTimelinePort` 与 fake player/session；`RadioAudioHandler` 与真实 controller / container；暂停锁存与迟到异步 |
+| Widget | `flutter_test` + `ProviderScope` overrides | 启动门禁 / 欢迎 / 三 Tab、Request 结果与轮询、Library 搜索 / 分页 / 本地书架、举报 / 设置、sleep sheet、共享回调 |
+| 集成（真服务） | `integration_test/launch_e2e_test.dart` | 本地 API 3300 / 3320、真实 HTTP 时间线与原生音频：进入、播放进度推进、暂停 / 恢复回直播点、点歌、Library、举报、设置、legal |
+| 设备 / 手工 | Android 17 Pixel 8、iPhone 17 Pro 模拟器、物理 iPhone 等 | 系统媒体键、AudioTrack / FGS / wake lock、锁屏 / 后台边界、通知封面、实体音频路由、真实长 sleep、发布构建 |
 
-不依赖真实 MOSS/ACE 生成；使用已运行的本地控制面夹具或 mock server。测试音可用现成 available 的音轨或本地 mock 音频流。
+单元 / Widget 不访问真实网络；`timelineAudioPortProvider`、`launchTransportProvider`、bootstrap fetcher / store、share / link adapter 都可被 override。集成测试直接从 `LaunchRadioApp` 挂载 `ProviderContainer`，**不执行 `main.dart` 的 `AudioService.init`**，所以它不能证明系统媒体面或 handler 的 FGS 行为。
 
-## 3. 单元测试清单
+## 3. 自动化覆盖与必须断言
 
-### 3.1 模型与格式
-
-- `RoomSnapshotDto.fromJson`：完整响应、可选 current/next 为 null、缺字段/null 数组、未知扩展字段、非法枚举、数字字符串兼容。
-- `TrackDto.fromJson`：保留 `track_no` 与 `created_at/last_played_at`；`audio_status` 三种枚举；`duration_sec` 数值。
-- `SongRequestDto`：position/eta nullable；所有 status 枚举；未知 source_type 拒绝或显式处理（按实现定义）。
-- 空 transcript 不覆盖最近有效字幕。
-- `formatDuration(83)` → `01:23`，`formatTrackNo(104)` → `#104`，ETA 文案 0/42/130 秒。
-
-### 3.2 状态 reduce
-
-- 初始 REST 快照 + 随后 WS snapshot 的版本优先级（旧 version 不覆盖）。
-- `playback.changed` 重置 elapsed 到 0；新 track 后 `next_track` 更新。
-- `queue.updated` 替换两个队列但不影响当前曲目。
-- `dj.status_changed` 状态机；空 transcript 不覆盖。
-- `room.mic_changed` 反映占用/过期。
-- 本地秒表：playing 时 elapsed 每秒 +1，paused 时不加，到 duration 封顶；ETA 不减到负；重连后重校准。
-- 重连：backoff 递增、成功后先 refresh、dispose 不广播旧事件。
-
-### 3.3 API 与错误
-
-- 所有请求带 `X-Client-Session-Id`；点歌请求带 `Idempotency-Key`；重复点击只发生一个提交。
-- `RadioApiException` 将已知 code 映射为用户文案；HTTP 500/超时/未解析 JSON 走未知错误，不抛到页面。
-- 401/404/409 等状态不打断当前播放；只在动作处提示。
-- release 配置下 `AppConfig` 拒绝 HTTP endpoint；debug 默认地址不受影响。
-- `playCached` 成功、`regenerateTrack` 成功、pin 返回后 state 更新。
-
-### 3.4 音频与麦克风
-
-- `PcmRingBuffer`：160ms 预缓冲、650ms 上限、丢弃旧数据到约 180ms、按 20ms 帧输出、退出 clear。
-- 有 symbol 缺失时不推进游标；不因为空缓冲区 panic。
-- `AudioController`：not listening → start；buffering → listening；stop 后没有漏帧；调用不重复 start。
-- `MicController`：权限拒绝不 acquire；acquire 409 映射占用；成功 → onMic 90s 倒计时；到期自动 release；手动 pop 释放；网络错误清理。
-- 采集 48k→16k 分块每帧 ≤640 字节，余量进下一帧；增益 0/1/2 与裁剪边界。
-
-## 4. 页面状态矩阵
-
-每个格子至少有一个 Widget 或 Golden 用例，标 ★ 的必须真机/集成验证。
-
-| 屏幕 | 状态 | 断言 |
+| 领域 | 关键测试文件 | 必须断言 / 覆盖 |
 | :--- | :--- | :--- |
-| 直播 | loading / 正常播放 / 未开始收听 / 本地暂停 ★ | 大标题、时间、主键语义、在线点 |
-| 直播 | 无 current / dj_holding / stationPaused | 空态不崩，仍可操作暖区 |
-| 直播 | reconnecting / offline | 旧信息保留；提示不挡操作 |
-| 直播 | 收藏成功 / SKIP_COOLDOWN | 图标与提示回滚正确 |
-| 点歌 | 空输入 / 有效输入 / 高级展开 | 主按钮 disabled/enabled；字段存在；公开歌单提示可见 |
-| 点歌 | submitting / queued / cache_hit | 点击一次只发一次；排位、ETA、等待策略显示 |
-| 点歌 | 活跃请求已存在 / API 失败 | 行内错误；不清空输入 |
-| 连麦 | idle / 权限拒绝 / 占用 / acquiring | 按钮禁用、AI 身份与语音用途说明可见 |
-| 连麦 | onMic -> listening/thinking/speaking | 状态与字幕随 djState；倒计时；无字幕不伪装成播报 |
-| 连麦 | 到期 / 手动结束 / 系统返回 | release 被调用；恢复直播页 |
-| 歌单 | 两个队列有内容 / 空队列 / 长列表滚动 | 序号与数据一致，仅本人操作显示 |
-| 歌单 | 等新歌 / 先听旧曲切换 | 请求 payload 正确；失败回滚 |
-| 歌单 | 取消 queued / REQUEST_NOT_CANCELLABLE | 行移除 / 行内提示 |
-| 曲库 | 首屏加载 / 有数据 / 空结果 / 错误 | 计数、行内容、空态 |
-| 曲库 | 搜索去抖 / 筛选 / 翻页 | 请求参数与 offset 正确、乱序响应不覆盖 |
-| 曲库 | 播放 / pin / 已归档重制 | 调对应 API，更新列表与提示 |
+| bootstrap 与 flags | `launch_bootstrap_test.dart`、`launch_flags_test.dart`、`features/launch/launch_auto_sync_test.dart` | 网络 → 缓存 → 内置 fallback；非法 payload 不覆盖缓存；ETag 304；TTL 不低于 60 s；5/15/30/60 s jitter backoff；`maintenance` / `release` 的可选覆盖；store URL 非默认值 |
+| API | `launch_api_test.dart` | `/v1/station/now` schema=1 与错误；library 的 q / limit / offset；session 从 JSON 取 token 且不发 Web header；prompt 与 track_id 两种请求；Bearer + Idempotency-Key；相似候选；get request 只带 Bearer；report；ProblemDetails / 网络 / 超时 / malformed |
+| 时钟与时间线数学 | `timeline_math_test.dart` | 半 RTT 对时、单调推进与 clamp、只读进度、boundary tolerance、同 track 的新 version 只置 pending、不同 track 切段、fallback 循环与 gap |
+| 直播控制器 | `timeline_controller_test.dart`、`timeline_sleep_timer_test.dart`、`timeline_background_stall_test.dart` | 开始 / seek 到 live offset；同 track poll 不重启；不同 track / 边界切歌；失败 → fallback → 回 live；暂停锁存；sleep fade / 到期 / 手动恢复；后台挂起 stall 判定；`onGateCleared` |
+| 暂停锁存跨层 | `test/core/audio/handler_invariants_test.dart` | load / play 的任意 await 期间暂停，续体不得 seek / play 或覆盖 paused；迟到的 poll / port error 不得复活；sleep 到期不回播；resume 中被暂停则取消；初始 / 手动恢复的 port 失败 settle 到 `error`，handler `playing=false`、`processingState=error`、controls 为 play |
+| 音频 port | `just_audio_timeline_port_test.dart` | `setActive(true)` 在 player.play 之前；session 缺失 / 激活被拒抛 `StateError` 且不调用 play；自己 pause 释放 session；系统 pause / becoming noisy 暂停并释放；duck 到 30% 再恢复但不自动续播；completed 每 load 一次；own pause 不广播；error 锁存 |
+| audio_service handler | `radio_audio_handler_test.dart`、`radio_audio_handler_artwork_test.dart` | `playingIntent` 只在 playing 或 busy-with-track 时为 true；冷启动 loading 无曲目不报 playing；pause / play 只有两个控制；seek / skip 是空操作；metadata / subtitle / 空 item 清理；artwork 用 `file://` 临时文件、按 id 稳定选图、并发切歌不覆盖新曲目 |
+| 本地与 UI | `local_library_test.dart`、`launch_request_library_test.dart`、`launch_shell_test.dart`、`launch_sleep_timer_debug_test.dart` | Like 跨容器持久化、Recent 新到前 / 去重 / 截断 20 / 连续 5 s 才记录 / 损坏数据跳过；三 Tab 与门禁；Request 的 library_match / queued / no_match；Library 搜索 debounce 与分页；举报 / 设置 / legal；`library_browse` 隐藏 Library |
 
-## 5. Golden 与视觉验收
+### 3.1 跨层验收断言（必须成立）
 
-- 已建立的视觉基线位于 `app/test/visual/goldens/`（`main_screens_golden_test.dart`，393×852，真实字体 + 生成背景）：`01_on_air_playing`、`02_request_empty`、`03_live_listening`、`04_queue_has_items`、`05_library_default`。更新命令：`flutter test --update-goldens test/visual`。
-- 扩展状态必须覆盖：`request_expanded`、`library_empty`、`offline_banner`。
-- 视口：393×852；补充 360×800 至少主屏不 overflow。使用测试字体或已逐字的本地字体；避免不同机器字体 version 引发的 Golden 差异，把字体提交到 `assets/fonts` 并锁定。
-- 检查项：标题/正文层级、细线、安全边距、背景 scrim 后文字对比度、橙色使用范围、无投影/卡片堆。
-- 动态内容用固定 fixture，不含真实用户名或随机 UUID；截图不含个人数据。
+1. **暂停即锁存**：手动暂停（包括 buffering 中已有曲目时）、外部中断暂停、sleep 到期后，任何异步续体（load / seek / play / poll / boundary / recovery）都不得把 phase 改回 playing 或重启声音；只有显式 Play 才能 `resume()`。
+2. **恢复回直播**：直播 `resume()` 必须重新 `GET /v1/station/now`，按新 offset 加载并播放；禁止用冻结位置继续。暂停处 UI 必须可见 `Play rejoins the live station.`，按钮语义是 Play / Pause，不是 seek。
+3. **进度只读**：进度条、语义标签与系统媒体面都没有 seek / skip；系统 `seek/skip` 请求是 no-op。`Up next` 是文本，没有假 Next 按钮。
+4. **同场不抖动**：同 track、同快照的 15 s 轮询不得重启音频或提前应用更高 schedule version；只有到边界才应用 pending，或 track id 不同才切到新 live offset。
+5. **边界不静音**：250 ms ticker、边界 timer 与 port completed 任一路径都能推进；边界只取一次，失败最多 3 次取 now 后进 fallback；busy-with-track 的 handler 仍报告 playing intent 以保住 Android FGS。
+6. **唯一焦点**：只有一个 `just_audio` player；`handleInterruptions=false`、`handleAudioSessionActivation=false`；只有 `audio_session` 激活 / 失活。中断结束绝不自动恢复。
+7. **失败不伪装**：audio_session 缺失或 `setActive(true)` 返回 false 必须抛错并最终 settle 到 `error`，不得显示 playing / 不得留 playing intent。首次 start 仍按既定策略重试 live、尝试 fallback 后才错误（可短暂 busy，但最终状态必须诚实）。
+8. **sleep 语义**：最后 30 s 用有效音量线性渐弱；到期静音暂停，60 s 后仍须保持暂停且无自动恢复；手动 Play 回直播并恢复音量；取消恢复音量。sleep 状态不持久化。
+9. **门禁**：维护 / 更新门禁优先于主页面，维护优先于更新；门禁解除自动 `onGateCleared`（sleep hold 除外）。`library_browse` 关闭隐藏 Library；`text_song_request` 关闭显示停用说明且无请求按钮；`report_button` 关闭隐藏 Report。
+10. **本地数据不是服务端事实**：Liked / Recent 仅本设备，不调任何写入接口；Recent 5 s 阈值、20 条上限、去重为最新；重装 / 清数据丢失是预期。
+11. **guest 与幂等**：首次点歌才签发 token；点歌 / 拉取请求 401 会清 token、强制刷新并带同一幂等键重放一次；举报只用 `peekToken()` 复用已有 token，不新建会话，带 token 遇 401 改为无 Bearer 重试一次；正常重试保留点歌幂等键；token 到期前 60 s 视作过期；token 不写日志、不进入分享 URL。
+12. **通知状态**：handler 的 `playingIntent` 不等于 audible playing；冷启动未拿到曲目前不能报告 playing；仅有 Play / Pause 控制；无 track 且已有旧 item 时必须清空；artUri 是 app 临时目录的 `file://` 文件，不是 `android.resource://`。
 
-## 6. 集成与真机场景
+## 4. 当前状态矩阵（验收时按格检查）
 
-### 6.1 主链路
+| 场景 | 期望 | 已有自动化 |
+| :--- | :--- | :--- |
+| 首次安装 / 未确认欢迎 | 显示 `Start listening`、`18+ only`、`AI-generated music`、法务链接；无 18+ checkbox；一次点击响应即开始 `start()`，并记住欢迎确认 | Widget / 集成 |
+| bootstrap 不可用但缓存有效 | 用上一次有效 bootstrap；无缓存用内置 fallback，不崩溃 | 单测 |
+| maintenance 开启 | 维护门禁 + message + `Check again`；不构建主界面；恢复后自动 `onGateCleared`（sleep hold 除外） | Widget / 单测 |
+| 低于 `min_supported_version` | 更新门禁；只有提供了该平台 https store URL 时才显示 `Update the app`；不伪造链接 | Widget / 单测 |
+| 正常直播 | `Live`，曲目 / caption / `AI-generated music`、只读进度、Pause；真实 port position 与 state 同时推进 | 集成 / controller |
+| 本地暂停 | `Paused` + `Play rejoins the live station.`；游标冻结；再播放回最新 `/now` offset，不回旧 offset | Widget / controller / 集成 |
+| 断网 / 轮询失败 | 首次失败 900 ms 重试，连续 2 次进 fallback；后台保留 timer / 原生事件；回前台或 15 s poll 恢复 live | controller / 单测 |
+| fallback | `Live signal unavailable — playing our backup playlist. We'll switch back automatically.`；空 / 坏 manifest 进 error，不假装播放；能回 live 时自动切回 | controller / Widget |
+| 音频错误 / 长时间不动 | 前台 7 s watchdog 后 `reconnecting`；后台不误判；重试耗尽进 fallback / error；错误页可重试且自动 15 s 重试（暂停时不自动） | controller / 单测 |
+| sleep timer | 15 / 30 / 60 分钟；倒计时 `Sleep timer · mm:ss`；可 cancel；最后 30 s 渐弱；到期暂停并保持；手动 Play 回直播。仅 `kDebugMode` 的 45 s 选项用于验收，不是生产选项 | controller / Widget / 真机（45 s） |
+| 文本点歌 | 空 / >300 被禁；提交后 `library_match` / `queued` / `no_match`；queued 显示排队 / ETA 并 9 s 轮询；no_match 展示最多 3 个真曲目候选可直接请求；422 显示本地文案 | Widget / 集成 |
+| 曲库 | 首屏 loading / 数据 / 空 / 错误 / 重试；输入 320 ms debounce；每页 30，接近底部 260 px 取下一页；同 query 乱序旧响应不覆盖新结果 | Widget / API 单测 |
+| Liked / Recent | Library 的子书架 `Songbook` / `Liked N` / `Recent N`；Liked 切换持久化；Recent 仅连续播放 5 s 后出现；空态有说明；本设备范围清楚 | Widget / 单测 |
+| 请求 / 举报 403 | 触发 flags `refreshNow()`；显示对应停用文案，不清空输入 | Widget / 单测 |
+| 分享 | On Air / Request 结果分享按钮生成 `webOrigin/?track=<uuid>`；取消 / 失败有本地 SnackBar，不崩溃 | Widget |
 
-1. 在运行中的服务（`./scripts/container.sh up -d`）打开 App；GET state 和 WS 收到快照；listener_count 显示。
-2. 点「开始收听」→ listen WS 连接 → 音频出现；点暂停后静音、继续后恢复；切 Tab 不中断。
-3. 点歌输入并提交 → 接口返回 queued → 歌单出现对应 prompt/排位/ETA；等待策略切换可用；另一匿名会话不显示操作。
-4. 点连麦 → 授予权限 → 租约 → 播报状态与字幕更新 → 结束释放；第二客户端此时不能抢麦。
-5. 曲库搜索/筛选/翻页；`available` 播放，`evicted` 重新制作；pin 在刷新后仍在。
-6. 点播放任务的生成完成后，当前播放切换到新歌，DJ 报幕和字幕出现。
+## 5. 设备与手工验证矩阵
 
-### 6.2 网络与生命周期
+### 5.1 已有证据（2026-12-19；内部记录未随仓库分发）
 
-- 飞行模式 → 重连中 → 恢复后无需重启 App；state 校准；音频恢复。
-- 切后台 10 秒再回来 → 状态刷新；连麦按文档释放（不占麦）。
-- 来电/其他音频抢占 → 本机暂停而非乱播；用户点按恢复。
-- 从后台返回 App 时刷新状态；v1 不承诺锁屏元数据或 Android 后台持续播放。
+| 环境 | 已验证范围 | 证据索引 |
+| :--- | :--- | :--- |
+| Pixel 8 / Android 17，debug APK | 一键起播；MediaSession 元数据；`state:started` AudioTrack + media button session + `isForeground=true` + PARTIAL_WAKE_LOCK；`media_session dispatch` 与 `KEYCODE_MEDIA_PLAY_PAUSE` 均暂停 / 恢复；暂停 / sleep 到期后 AudioTrack paused 且 FGS / wake lock 释放；手动恢复回最新 live；锁屏后台跨自然边界；45 s debug sleep 实测增益渐弱、到期保持 >60 s 不自动恢复；通知封面 file URI / largeIcon（artwork 修复后最终 build） | 2026-12-19 内部设备验证记录（未随仓库分发） |
+| iPhone 17 Pro 模拟器 / iOS 26.5 | 一键进入；冷启动首个 Now Playing 已有 title；title rate 0 → rate 1 + artwork；锁定跨边界 105 s 的日志里只有一个边界停顿（1.949 s）；artwork 修复后 smoke | 同上 iOS 日志；模拟器不渲染可见的锁屏 / 控制中心媒体控件 |
 
-### 6.3 平台权限
+### 5.2 必须手工、尚无通过证据的矩阵
 
-- 首次连麦请求麦克风权限；拒绝后说明与再次尝试；永久拒绝后去系统设置。
-- iOS 静音开关/音频会话；耳机拔出；Android 无前台服务通知，后台播放不在 v1 验收范围。
+| 场景 | 必测内容 | 当前状态 |
+| :--- | :--- | :--- |
+| 物理声学输出 | 外放 / 有线 / 蓝牙实际能听到，音量与音质、无持续爆音；不能只看 `dumpsys audio` | **未验证**（无耳朵确认） |
+| 物理 iPhone | 锁屏 / 控制中心 Now Playing 可见、封面与文字、远程 Play/Pause、后台 >2 个边界、手动暂停 / 恢复回直播 | **未验证**（仅模拟器日志） |
+| 有线 / 蓝牙遥控 | 3.5 mm / USB-C / AVRCP 的播放键、暂停键、上下曲键行为、拔出自动暂停 | **未验证**（仅 Android ADB / keyevent） |
+| 来电 / 其它音频抢占 / duck | 中断时暂停；duck 时降至 30% 并恢复；中断结束不自动重播；回 App 后手动 Play 回直播 | **未验证**（只有 fake port 单测） |
+| 路由切换 / becoming noisy | 拔耳机 / 断开蓝牙后暂停并释放焦点；切换输出不突兀 | **未验证** |
+| 真实 15 / 30 / 60 分钟 sleep 到期 | 真等一次，验证最后 30 s 渐弱、到点暂停、几分钟后不自动恢复、手动 Play 回直播 | **未验证**（仅 45 s debug 路径与假时钟单测） |
+| Android 其他 OEM / 版本 | 后台限制、厂商省电、FGS 入口、媒体键路由 | **未验证**（只测 Pixel 8 / Android 17） |
+| release / profile 构建 | manifest merge 后仍无 `RECORD_AUDIO` / mic feature；签名安装、FGS、媒体键正常 | **未验证**（只核对 debug APK 的最终权限） |
+| 公网部署 | HTTPS bootstrap / api / cdn / web origin、真实 R2 / CDN、证书、商店 URL | **未验证**（本地栈 + 模拟器 / 真机本地服务） |
 
-## 7. 性能与稳定性
+手工发布签核至少一台物理 iPhone 与一台 Android 真机；Android 还需至少一个蓝牙或线控耳机。若某次发布验证无法完成某项，在交付回复和发布记录中逐项写明未验证与风险，不得用“模拟器已验证”替代。
 
-- 首次可交互目标 < 2s（本地 mock 网络）；无快照时显示 loading 不白屏。
-- 100 条曲库滚动 60fps；按页加载，不一次性解码全部图像。
-- 音频连续播放 10 分钟无增长内存；ring buffer 稳定在目标区间。
-- 空闲时每秒重建的控件仅时间文本；大列表使用 sliver/list builder。
-- 日志中无 token、完整 prompt/歌词与敏感环境变量。
+## 6. 已知限制与测试解释
 
-## 8. 缺陷分级与完成定义
+- **F1 已关闭**：`setActive(true)` 为 false / session 缺失时现在会抛 `StateError`，controller settle 到 `error` 且 handler `playing=false`。当前回归在 `just_audio_timeline_port_test.dart` 与 `handler_invariants_test.dart`。不要把 F1 重新写成未修复，但也不要删掉这两条不变量测试。
+- **没有真实 iPhone / 蓝牙 / 音频可听性 CI**：平台焦点、AudioTrack 注册、媒体键路由、FGS 和可见 Now Playing 不能在 fake 中证明。后续“全绿”必须指出这些边界。
+- **完整测试数 482 包含 legacy**：未挂载的旧五屏 / 房间 / PCM / 麦克风 / 旧视觉 golden 也会被 `flutter test` 收集。lean-launch 要通过看 `test/core/launch`、`test/core/audio`、`test/features/launch` 与 `integration_test/launch_e2e_test.dart`，不要把 482 当成三 Tab UI 的完整覆盖。
+- **格式基线**：Round 5 报告记录 `dart format --output=none --set-exit-if-changed` 仍有既有 / 无关差异，未把它作为门禁；当前要求的自动门禁是 `flutter analyze` 与 `flutter test`。不要在文档中宣称全库已 `dart format` 干净。
+- **检索与曲库质量**：服务端 `/v1/library?q=` 与点歌匹配是受控词表、同义词和词面权重（`library-match.ts`），不是向量语义模型；`total` 可能很宽。需要人工抽检标题 / caption / 语言与相关度，不能把“语义检索已实现”写成效果已全面验证。
+- **封面不是歌曲真实封面**：当前没有服务端 artwork 字段；通知 / Now Playing 的 3 张 curated 图是按 trackId 稳定选取的占位 artwork，Android 通过 app 临时目录的 `file://` 缓存提供。
+- **客户端常量**：设置页 `Version $launchAppVersion (1)` 读代码常量；store URL 为空时更新门禁不显示商店按钮。sleep / mute / volume 只在进程内，进程重建丢失；本地 Liked / Recent 不跨设备同步。
+- **搜索 / 匹配协议的异步顺序**：Library 用 `_generation` 丢弃旧请求响应；Request 的 queued 轮询会持续约 18 分钟或直到终态，页面销毁时取消；轮询网络失败沿用上一条状态，不把旧结果当最终结果。
+- **服务端事实**：开发者签出的本地工作区可以验证客户端静态 / 单测与代码契约，不能声称公共服务、R2、真实商店或所有机型已经验证。
 
-- **P0**：无法收听/开始、连麦不释放占用、点歌重复提交、数据错位导致错误曲目、崩溃、隐私泄漏。
-- **P1**：主流程可绕过但体验明显受损（重连需重启、状态不同步、文字溢出）。
-- **P2**：视觉细微偏差、非关键文案、性能轻微下降。
+## 7. 2026-12-19 最终验证记录（快照）
 
-验收通过条件：P0=0；自动化命令通过；关键 Golden 经人工确认；至少一个 iOS 与一个 Android 环境完成主链路；未验证项（例如未接入真实 MOSS 或未测的机型）在交付回复中明确记录，不能写成已验证。
+```bash
+cd products/ai-radio/app
+flutter analyze --no-pub
+# No issues found!
+flutter test --no-pub --reporter=expanded
+# +482: All tests passed!
+```
+
+同次复核还运行了 Web 测试（20 个文件 / 163 项通过）与 `pnpm typecheck`，并完成 Android debug APK 与 iOS 模拟器构建；最终 APK 重装后验证过一键播放、通知 artwork 与媒体键的当日内部记录（未随仓库分发）。这些结果只对应 2026-12-19 快照；其他开发机/机器请按第 5、第 7 节命令重跑，未验证项如第 5.2 节所列。

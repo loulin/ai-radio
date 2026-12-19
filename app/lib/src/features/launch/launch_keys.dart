@@ -111,6 +111,9 @@ abstract final class LaunchKeys {
   static const Key sleepTimerClose = Key('sleep_timer_close');
 
   static Key sleepTimerOption(int minutes) => Key('sleep_timer_$minutes');
+  static const Key sleepTimerDebug45Seconds = Key(
+    'sleep_timer_debug_45_seconds',
+  );
 
   // Report sheet
   static const Key reportSheet = Key('report_sheet');

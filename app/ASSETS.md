@@ -23,5 +23,5 @@ The license texts shipped with the font packages are in `assets/fonts/OFL-*.txt`
 The Midnight FM copper crescent-and-signal app mark (`#C46A3C` background, `#F5EDE0` foreground) is stored as vector and 1024px masters in `assets/icon/` and exported to:
 
 - iOS: `ios/Runner/Assets.xcassets/AppIcon.appiconset/` (15 opaque PNG sizes from 20px to 1024px)
-- Android: `android/app/src/main/res/mipmap-*/ic_launcher.png` (legacy) and `mipmap-anydpi-v26/ic_launcher.xml` + `mipmap-*/ic_launcher_foreground.png` + `values/ic_launcher_background.xml` (adaptive icon)
+- Android: `android/app/src/main/res/mipmap-*/ic_launcher.png` (legacy) and `mipmap-anydpi-v26/ic_launcher.xml` + `mipmap-*/ic_launcher_foreground.png` + `values/ic_launcher_background.xml` (adaptive icon); `res/drawable/ic_stat_midnight_fm.xml` is the white transparent-background silhouette used as the media notification's small icon (derived from the same foreground mark)
 - Web: `../web/public/` (`favicon.svg`, `favicon.ico`, `favicon-16x16.png`, `favicon-32x32.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, `icon-512-maskable.png`, `site.webmanifest`)

@@ -303,7 +303,7 @@ void main() {
       await _realDelay(tester, const Duration(milliseconds: 300));
       expect(
         _textOf(tester, LaunchKeys.settingsAiDisclosure),
-        'Every song and voice you hear is created with AI. It may surprise you or be inaccurate — enjoy it as entertainment.',
+        'Every song you hear is created with artificial intelligence. It may surprise you or be inaccurate — enjoy it as entertainment.',
       );
       expect(_textOf(tester, LaunchKeys.settingsSupportEmail), contains('@'));
       expect(_textOf(tester, LaunchKeys.settingsAppVersion), contains('1.0.0'));
@@ -331,7 +331,7 @@ void main() {
       );
       await _pumpFrames(tester, 4);
       // Stop native playback and dispose the player before the test framework
-      // checks for pending frame callbacks (audioplayers' FramePositionUpdater).
+      // checks for pending frame callbacks (including the player's position timers).
       await _cleanupE2E(tester, container);
       debugPrint('[E2E] ALL CHECKS PASSED');
     },

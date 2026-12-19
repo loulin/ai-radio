@@ -32,6 +32,8 @@ Future<void> _initAudioService(ProviderContainer container) async {
         androidNotificationChannelId: 'com.midnightfm.ai_radio.playback',
         androidNotificationChannelName: 'Midnight FM playback',
         androidNotificationChannelDescription: 'Live radio playback',
+        androidNotificationIcon: 'drawable/ic_stat_midnight_fm',
+        notificationColor: Color(0xFF1A2723),
         androidNotificationOngoing: true,
         androidStopForegroundOnPause: true,
       ),

@@ -95,7 +95,7 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
               ),
               const SizedBox(height: 18),
               Text(
-                'Every song and voice you hear is created with AI. It may surprise you or be inaccurate — enjoy it as entertainment.',
+                'Every song you hear is created with artificial intelligence. It may surprise you or be inaccurate — enjoy it as entertainment.',
                 key: LaunchKeys.settingsAiDisclosure,
                 style: RadioTypography.body.copyWith(
                   color: palette.text.withValues(alpha: 0.84),

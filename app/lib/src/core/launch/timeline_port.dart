@@ -15,7 +15,7 @@ class TimelineAudioEvent {
 
 /// Narrow audio-player port used by the launch timeline.
 ///
-/// The production adapter wraps `audioplayers`; unit and widget tests use a
+/// The production adapter wraps `just_audio`; unit and widget tests use a
 /// deterministic fake. The port never exposes a specific plugin type.
 abstract interface class TimelineAudioPort {
   Stream<Duration> get positionStream;

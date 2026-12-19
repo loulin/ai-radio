@@ -1,161 +1,208 @@
 # Midnight FM Flutter App 架构设计
 
-本文档定义 `products/ai-radio/app` 中 Flutter 移动客户端（下称 App）的职责边界、分层、状态所有权、实时链路与平台接入方式。服务端架构、领域模型与实时协议以[服务端架构文档](../architecture/system-architecture.md)与[实时契约](../architecture/realtime-and-tool-contracts.md)为准；App 不另行定义业务事实。
+> 状态：lean-launch 实现 · 截至 2026-12-19
+> 范围：`products/ai-radio/app`。入口 `lib/main.dart` 只挂载 `LaunchRadioApp` → `LaunchShell`；下文“当前”均指这条发布路径。此前按单一房间、控制面 WebSocket、PCM 直播与连麦编写的移动端架构已不适用，本文替换该口径。
 
-## 1. 范围与系统上下文
+## 1. 产品边界与系统上下文
 
-v1 App 连接唯一公开房间 `main`，面向 iOS 与 Android，不要求登录。App 是 **控制面状态与服务面音频的消费者**：
-
-- 控制面（NestJS，默认 `:3300`）：REST 读取/修改房间状态；`/ws/rooms/main` 推送权威快照与事件。
-- 媒体面（Python FastAPI，默认 `:3310`）：`/ws/media/rooms/main/listen` 下发 48 kHz 单声道 PCM16 混音流；`/ws/media/rooms/main/mic` 接收 16 kHz 单声道 PCM16 人声帧。
-- App 不直接访问 PostgreSQL、MOSS 或 ACE Music；不保存生成任务、队列、音频文件或会话密钥。
-- 无匿名会话用户系统：本地生成并持久化一个随机 `client_session_id`，通过 `X-Client-Session-Id` 参与限流与所属请求判断。换装或清数据视为新听众。
-
-```mermaid
-flowchart LR
-  App[Flutter App] -->|REST + X-Client-Session-Id| Ctrl[Control Plane :3300]
-  Ctrl -->|WS room.snapshot / playback.changed / queue.updated / dj.status_changed| App
-  App -->|WSS listen: PCM16 48 kHz mono| Media[Media Worker :3310]
-  App -->|WSS mic?token: PCM16 16 kHz mono| Media
-  Ctrl -->|snapshot, commands| Media
-```
-
-## 2. 客户端分层
+Midnight FM 是 AI 生成音乐的深夜直播电台（海外 lean launch）。当前 App 面向 iOS / Android 竖屏手机，UI 文案只有英文。产品没有账号：全部听众共享同一条由服务端调度的时间线；App 是这条时间线的消费者，不是调度权威。点歌时才懒创建一个匿名 guest token，用于限流和请求归属；举报优先复用已有 token，不为了举报新建会话。它不构成用户档案。
 
 ```text
-lib/
-  main.dart                        入口：bootstrap → ProviderScope → RadioApp
-  src/
-    app/                           应用壳、路由、主题、AppConfig、启动装配
-    design_system/                 token、字体、背景、通用基础组件与自绘声波
-    core/
-      models/                      RoomSnapshot / Track / SongRequest 等显式模型与 JSON 解析
-      api/                         RadioApi：REST 客户端、错误映射、匿名会话头
-      realtime/                    RoomSocket：事件解码、重连、快照版本合并
-      room/                        RoomController、RoomState 与事件 reducer
-      audio/                       AudioPlaybackPort、PCM 播放缓冲、本地收听状态机
-      mic/                         MicCapturePort、权限、PCM16 16 kHz 采集与增益
-      session/                     ClientSessionStore（SharedPreferences）
-      format/                      时长、曲目编号、ETA 文案格式化
-    features/
-      shell/                       四 Tab 外壳与全屏路由边界
-      on_air/                      直播主页
-      request/                     点歌与等待策略
-      live/                        连麦全屏页
-      queue/                       歌单、正在制作
-      library/                     曲库搜索、筛选、分页
-  assets/                          背景图与本地字体；线条图标由 design_system 自绘
+LaunchEnvironment → bootstrap.json → apiOrigin / cdnOrigin / webOrigin / 法务与门禁参数
+LaunchApi → /v1/config /v1/session /v1/station/now /v1/library /v1/requests /v1/report
+just_audio → cdnOrigin 上的 .m4a 音频；失败时读 fallback manifest / 播放备份曲目
+TimelineController → RadioAudioHandler → audio_service → 系统媒体卡片 / 媒体键 / 前台服务
 ```
 
-依赖方向只能是 `app → features → core / design_system`，`core` 不依赖 `features` 与 UI。设计系统只提供表现，不读取网络或业务状态。
+- 当前没有 WebSocket 控制流、没有媒体面 WebSocket、没有 PCM 解码或麦克风采集路径。历史源码和旧接口不代表当前可达能力，见第 9 节。
+- 只消费 `/v1/*`、`bootstrap.json`、fallback manifest 与 CDN 音频；不直连 PostgreSQL、MOSS、ACE Music 或媒体 worker。
+- 所有 REST `/v1/*` 的基地址来自 bootstrap 的 `api_origin`（`launch_api.dart` 中 `launchApiProvider`）；音频和 fallback manifest 地址由 `cdn_origin` / `fallback_playlist_url` 解析（`launch_bootstrap.dart`）。
+- UI 状态全部来自 `TimelineState`、`FlagsSnapshot`、`BootstrapResolution` 与本地书架状态；页面通过 provider 调用 API，不直接构造 HTTP 客户端、也不持有播放器。
+
+## 2. 分层与装配
+
+| 层 | 位置 | 职责 |
+| :--- | :--- | :--- |
+| 入口 / 系统集成 | `app/lib/main.dart`、`app/lib/src/app/launch_radio_app.dart` | 创建根 `ProviderContainer`，注册音频服务，挂载 `LaunchRadioApp`；不经过旧 `RadioApp` |
+| 外壳 / 页面 | `lib/src/features/launch/` | 启动门禁、欢迎页、On Air / Request / Library 三个 Tab、sleep timer / report / settings 面板、搜索与点歌交互 |
+| 时间线应用状态 | `lib/src/core/launch/timeline_controller.dart`、`timeline_math.dart`、`timeline_port.dart` | 直播时间线状态机；RTT 对时、轮询、曲目边界、fallback、sleep timer、音量、恢复 |
+| 数据与启动边界 | `lib/src/core/launch/launch_api.dart`、`launch_bootstrap.dart`、`launch_flags.dart`、`guest_session.dart`、`local_library.dart`、`launch_links.dart` | 显式 DTO / JSON 校验、HTTP 端口、bootstrap 与 flags 缓存、guest token、本地书架、分享链接 |
+| 音频适配 | `lib/src/core/launch/just_audio_timeline_port.dart` | 单个 `just_audio` 播放器、`audio_session` 焦点、中断与路由事件、播放器事件映射 |
+| 系统媒体面 | `lib/src/core/audio/radio_audio_handler.dart` | `audio_service` handler：MediaItem / 播放控制 / Android 前台服务意图 / 封面文件缓存 |
+| 设计系统 | `lib/src/design_system/` | 主题、字体、背景、按钮等纯表现组件，不读取网络或时间线状态 |
+
+依赖方向是 `features → core / design_system`、`core/audio → core/launch`；`core/launch` 不反向依赖 `features`。所有外部 SDK 都被 `TimelineAudioPort`、`LaunchTransport`、`BootstrapFetcher`、`GuestTokenStorage` 等窄接口包住，单元与 Widget 测试通过 provider override 注入 fake。
+
+### 2.1 根 provider 与装配
+
+| Provider | 类型 / 作用 |
+| :--- | :--- |
+| `launchEnvironmentProvider` | 从编译期 define 解析 bootstrap / api / cdn / web 地址与是否 release（`LaunchEnvironment.fromEnvironment`） |
+| `launchBootstrapControllerProvider` | `AsyncNotifier<BootstrapResolution>`：网络 → 上次有效缓存 → 内置 fallback；解析后提供 `api_origin` 等 |
+| `launchApiProvider` | `FutureProvider<LaunchApi>`：等 bootstrap 完成后，用其 `apiOrigin` 与 `DioLaunchTransport` 构造客户端 |
+| `launchFlagsControllerProvider` / `launchFlagsProvider` | 缓存优先、条件 GET 同步 `/v1/config`；失败保留最后有效配置，控制刷新节奏与恢复；`launchFlagsProvider` 在未加载时给 safe defaults |
+| `guestSessionProvider` | 懒创建的单飞 guest token 服务；安全存储优先、内存兜底 |
+| `timelineAudioPortProvider` / `timelineMonotonicMsProvider` / `timelineControllerProvider` | 真实 `JustAudioTimelinePort`、单调时钟、根 `TimelineState`；测试覆盖 port 与时钟 |
+| `localLibraryControllerProvider` | 本设备 Liked / Recent 状态与持久化，并每秒检查时间线播放时长 |
+| `trackShareServiceProvider` / `externalLinkLauncherProvider` | `share_plus` 与 `url_launcher` 适配器 |
+
+`main.dart` 在 `runApp` 前创建 container 并调用 `AudioService.init`，把**同一个** container 传给 `RadioAudioHandler`，再用 `attachRadioAudioHandler` 订阅 `timelineControllerProvider`。Widget 测试直接挂 `LaunchRadioApp`，不经过 `main.dart` 和 `audio_service`。
 
 ## 3. 状态所有权
 
-| 事实 | 权威来源 | App 内位置 | 是否持久化 |
+| 事实 | 权威来源 | App 内所有者 | 持久化 / 刷新 |
 | :--- | :--- | :--- | :--- |
-| 当前在播曲目、播放状态、队列、DJ 状态、字幕、麦位 | 控制面快照 / 事件 | `RoomState`（单一实时状态源） | 否 |
-| 曲库条目与总数 | `GET /tracks` | `LibraryController` 的查询结果 | 否 |
-| 匿名 `client_session_id` | 客户端 | `ClientSessionStore` | 是 |
-| 本机是否正在收听、缓冲与重连状态 | 客户端 | `AudioController` | 否；重新进入可自动恢复收听 |
-| 麦克风租约 token、到期时间 | `POST /mic/acquire` 返回，控制面校验 | `MicController` 短期持有 | 否 |
-| 点歌输入草稿、搜索词、筛选条件 | 客户端 UI | 页面级状态 | 否 |
-| 已点歌 ticket | 提交返回 + 快照中 `generation_queue` | `RequestController` 短期引用 | 否；以快照中的请求为准 |
+| 当前曲目、started/ends、offset、next、schedule version | 服务端 `GET /v1/station/now` | `TimelineState`（`TimelineController`） | 不持久化；启动、每 15 s 轮询、边界、恢复时重新取 |
+| 本设备播放 / 暂停 / buffering / fallback / error | 客户端时间线状态机 | `TimelineState` + 内部锚点 | 不持久化；进程重建后需用户或自动启动重新加入直播 |
+| 维护、最低版本、功能 flags、TTL、store URL | `bootstrap.json` 与 `GET /v1/config` | `LaunchFlagsController`、`LaunchShell` | SharedPreferences 缓存最后有效文档；过期仍先显示再后台校验 |
+| 匿名 bearer token | `POST /v1/session` | `GuestSession` | Keychain / Android Keystore（失败时仅本进程内存）；到期前 60 s 视为需刷新 |
+| Liked、Recently played | 仅本设备 | `LocalLibraryController` | SharedPreferences；Recent 最多 20 条 |
+| 欢迎页是否已确认 | 仅本设备 | `LaunchShell` | SharedPreferences boolean |
+| sleep 剩余时间、mute、音量、fade 因子 | 仅本进程 | `TimelineController` 内部 + `TimelineState` | 不持久化 |
+| 点歌 / 举报结果、搜索词、排队位置 | 页面 / 请求响应 | 页面 state | 页面内短期；queued 结果按 request id 轮询 |
+| 系统媒体卡片 | 由 `TimelineState` 派生 | `RadioAudioHandler` | 不独立存储；只镜像权威状态 |
 
-`RoomState` 只接受来自 REST 初始快照、WS `room.snapshot` 与各领域事件的字段更新；不在客户端推算权威字段（如 ETA 的初始值、队列顺序）。客户端使用注入的 `DateTime.now` 时钟做秒级展示推进，并在下次快照或恢复前台时重新校准。
+规则：服务端提供曲目调度与可播放性；本地 Liked / Recent 只是设备内快照，不回写服务端，也不承担授权、计费或删除事实。客户端不推算服务端权威时间，只用 RTT 校正后的本地单调时钟做展示插值，并在轮询 / 恢复时重新校准。
 
-### 3.1 状态与依赖装配
+## 4. 时间线状态模型
 
-- 采用 `flutter_riverpod` 做依赖注入和订阅边界：配置、API、socket、音频服务为 provider；页面通过 `ConsumerWidget` 读取选择器化的状态。
-- `RoomController`（Notifier）持有单一 `RoomState`，订阅一次控制面 WS，并负责初始 `GET state`、重连后刷新和 1 秒展示时钟。
-- 音频与麦克风是独立 controller，不写入 `RoomState`，但会读取当前 `playback_state`。
-- 任何页面离开都不释放音频会话；切换底部 Tab 使用 `IndexedStack` 保持状态。全屏 `Live` 页只影响可见路由。
-- 所有入口在 App 根部装配；测试可覆盖 provider 为 fake API / fake socket / fake audio sink。
+`TimelineState` 的关键字段：`phase`、`source`（`live` / `fallback`）、`trackId`、`title`、`caption`、`durationSec`、`positionSec`、`playerPositionSec`、`nextTitle`、`scheduleVersion`、`pendingScheduleVersion`、`rttMs`、`serverOffsetMs`、`isMuted`、`volume`、`errorMessage`、`sleepRemainingSec`。派生：`isPlaying = playing || fallback`、`isBusy = loading || buffering || reconnecting`、`hasTrack`、`progress`。
 
-## 4. 实时数据流
+| phase | 含义 | isPlaying | isBusy |
+| :--- | :--- | :---: | :---: |
+| `idle` | 尚未开始 | 否 | 否 |
+| `loading` | 首次启动 / 切换到 fallback manifest | 否 | 是 |
+| `buffering` | 正在 load / seek / play 当前段，或等待 fallback gap | 否 | 是 |
+| `playing` | 正在播放服务端直播段（`source=live`） | 是 | 否 |
+| `fallback` | 正在播放备份清单（`source=fallback`） | 是 | 否 |
+| `paused` | 本地暂停、系统音频暂停或 sleep 到期保持 | 否 | 否 |
+| `reconnecting` | 播放中断 / 轮询恢复中的过渡态 | 否 | 是 |
+| `error` | 无法播放、服务端门禁或恢复失败 | 否 | 否 |
 
-### 4.1 首次进入
+### 4.1 加入直播与展示
 
-1. 读取 `client_session_id`（不存在则生成 UUID v4 并持久化）。
-2. `GET /api/v1/rooms/main/state` 获取首个 `RoomSnapshot`。
-3. 连接 `/ws/rooms/main`；收到 `room.snapshot` 时以更高 `version` 覆盖；之后按事件更新。
-4. 用户点按「开始收听」后打开 listen WS；不依赖控制面 WS 是否已连接。
+1. `start()` 先取 bootstrap / `LaunchApi`，绑定 port，再计时 `GET /v1/station/now`。`offset` 由 `serverNowMs - startedAtMs` 得出并 clamp 到 `[0, duration]`，随后 `port.load(cdnUrlFor(audio_path))`、按 offset `seek`、`play`。成功进入 `playing`；`/now` 连续失败两次（间隔 350 ms）则尝试 fallback。
+2. 每次取 `now` 在请求前后读本地单调钟：`rtt = t1 - t0`，`serverTimeAtAnchor = server_time_ms + round(rtt / 2)`，锚点为响应时刻 `t1`；后续 `serverNow = anchor + max(0, monoNow - anchorMono)`。未同步时退化为 wall time。这里是一次样本的半 RTT 估计，不做多轮最小 RTT 或漂移滤波。
+3. `positionSec` 在 250 ms ticker 上由本地锚点推进并 clamp；`playerPositionSec` 只来自真实 port position 事件，收到后会重锚点。UI 进度条和语义均为只读（`Live progress`），没有用户 seek 手势。
+4. 每 15 s 轮询 `now`，但暂停锁存、边界处理、轮询进行中或正在加载时跳过。同 track 的轮询不重启音频：仅更新 `nextTitle` / RTT，并在 `schedule_version` 更大时记录 `pendingScheduleVersion`。track id 不同则立刻按新 `now` 的实时 offset 切歌（暂停期间不轮询）。
+5. 边界由三条路径之一触发：250 ms ticker、按剩余时长安排的一次性 timer（+60 ms）、port 的 `completed` 事件。直播边界优先使用已轮询到、且 track 不同的 `_pendingNow`；否则最多 3 次重新取 `now`（间隔 350 ms），仍失败进入 fallback。此处才应用 pending 的新 schedule version。fallback 边界则按 manifest 时钟取下一段。
 
-### 4.2 控制面事件
+### 4.2 暂停锁存与严格直播
 
-| event | 作用字段 | 合并规则 |
+实现中的锁存条件为 `_pausedByUser || _sleepHoldPaused || phase == TimelinePhase.paused`。它是跨异步流程的硬约束：
+
+- 手动暂停（含在 `loading/buffering/reconnecting` 且已有曲目时）立即冻结位置、置 `paused`、取消边界 timer、暂停 port；此后任何旧的 load / seek / play / poll / resume 回调都必须重新看到锁存并停止，不得把状态改回 playing 或 restart 音频。
+- 只有显式播放手势（页面 Play 或系统媒体 Play）能 `resume()`。直播恢复会清锁存、重新 `GET /v1/station/now`，按当下 live offset 重新加载并加入；绝不从冻结 offset 继续。失败保持 `error`，旧 offset 不会被复用。fallback 的 resume 按同一 manifest 时钟重新取当前点。
+- 外部暂停（非 duck 的 audio_session 中断、`becoming noisy`）由 port 暂停并发出 `paused`，controller 冻结游标并进入 `paused`；中断结束和 App 回前台都不自动恢复。回前台时 `onAppResumed()` 在锁存为真时直接返回。
+- sleep timer 是独立锁存：`_sleepDeadlineMonoMs` 由单调钟计时，最后 30 s 把有效音量从 1 线性降到 0（再乘 mute / 用户音量）；到期设置 `_sleepHoldPaused` 与 `_pausedByUser`、`sleepRemainingSec=null`、暂停 port 并保持暂停。取消恢复音量；到期后手动 Play 重新加入直播并恢复音量。sleep timer、音量和 mute 不跨进程持久化。
+- `onGateCleared()` 在锁存为真（包括 sleep hold）时不会自动恢复；动态门禁解除后正常情况下由 shell 调用它自动重试。
+
+### 4.3 fallback 与恢复
+
+- fallback manifest 的加载顺序：内存 → SharedPreferences（`ai_radio_launch_fallback_manifest_v1`）→ `bootstrap.fallbackPlaylistUrl`（2.8 s 超时）。manifest 以 `epoch_ms` 为起点、按各 track `duration_sec` 和 `gap_ms` 循环，`cursorAt(serverNow)` 得到当前 track、offset 与 gap。没有可用 manifest 时进入 `error`，不是空白播放。
+- 直播连接两次失败、轮询连续两次失败（中间一次 900 ms 重试）、边界三次取不到下一段、恢复两次失败，都会进入 fallback。fallback 状态每 15 s 的 poll timer 会尝试 `_attemptLiveRecovery()`，成功即切回 live；轮询获取 `now` 遇服务端门禁时仍留在 fallback，同时提升 `serverRefreshSignal` 让 flags 重新校验。
+- 音频错误 / 位置停滞进入 `reconnecting`：直播侧最多两次（第二次前 500 ms）重新取 `now` 并按 live offset 重载；仍失败进 fallback。fallback 侧重新加载 manifest 并按时钟重入，失败进 error。
+- 前台 stall watchdog：只在此前确实收到过 port position 时启用，若 7 s 没有推进则触发恢复。App 进后台时挂起该 watchdog（iOS 锁屏时位置流可能停止，不能误判）；后台仍保留原生错误 / completed 与边界 timer。回前台不解除暂停锁存，但会刷新 live 状态或尝试 fallback→live。
+- poll timer 在 `error` 相每 15 s 静默 `retry()`，在 fallback 相尝试回到 live。服务端门禁错误（`MAINTENANCE_MODE` / `PLAYBACK_DISABLED` / `FEATURE_DISABLED` / 403 / 503）会停音、进入 `error` 并递增 `serverRefreshSignal`；shell 看到信号或 live 恢复后主动 `refreshNow()` flags。
+- 所有路径由单一 `_disposed` 守卫；provider dispose 取消 timer / 订阅并静默暂停 port。异步续体都要重查 disposed、当前 track / source 与暂停锁存，防旧响应覆盖新状态。
+
+## 5. 音频与平台集成
+
+### 5.1 单一播放链
+
+`JustAudioTimelinePort` 持有一个 `AudioPlayer`，构造时显式设置 `handleInterruptions: false` 与 `handleAudioSessionActivation: false`，所以 `audio_session` 是唯一的 session 配置 / 激活 / 失活所有者，`just_audio` 不成为第二个音频焦点所有者。port 在 `play()` 前调用 `setActive(true)` 等待结果；session 不存在或激活被拒时抛 `StateError`，controller 捕获后进入 error，不留下“playing 但没声音”的状态。
+
+- `audio_session` 配置为 `AudioSessionConfiguration.music()`；自有 `pause()`、系统暂停、`becoming noisy` 与 `dispose()` 都释放 session；非 duck 中断开始即暂停，duck 时把音量降到原值的 30%，duck 结束后还原；中断结束永不自动恢复。
+- `load()` 先 `stop()` 旧源，再 `setVolume`、`setUrl(url)`；这避免 `just_audio` 在上一首 completed 后自动开始新源，并重置事件 mapper。`play()` 只发起播放请求，不等待整首歌结束；返回后的完成/错误经事件流传回。
+- `JustAudioTimelineEventMapper` 每次 load 重新布置：completed 每源只锁存一次，新源重置；自有 `pause()` 不当作外部暂停，外部暂停仍发出 `paused`；error 每个错误 episode 锁存一次，新 load 重置。
+- 音频是 CDN 上的普通 AAC / `.m4a` 媒体文件（服务端也提供 `.opus` 路径，当前 App 只消费 `audio_path` 的 `.m4a`）。不存在 PCM ring buffer、20 ms 帧或 WebSocket 音频。
+
+### 5.2 系统媒体面、媒体键与前台服务
+
+`RadioAudioHandler` 继承 `BaseAudioHandler`，由 `audio_service` 挂在系统 Now Playing / 锁屏 / Android 通知媒体卡。它没有 seek 或 skip 能力：`seek()`、`skipToNext()`、`skipToPrevious()` 都是空操作；UI 只有 `MediaControl.play` 或 `MediaControl.pause`，`systemActions` 为空。`play()` 按当前相转给 `start()`、`resume()` 或 `retry()`；`pause()` 转 `pause()`；`stop()` 先暂停再 `super.stop()`。
+
+`updateFromTimeline()` 的映射规则：
+
+- `playingIntent = state.isPlaying || (state.isBusy && state.hasTrack)`。只在读取到真实曲目且处于 buffering / loading / reconnecting 时保持“想播放”，让 audio_service 在前台服务中跨曲目边界不被退出；冷启动尚无曲目时 `loading` 不应报告 playing。`paused` / `idle` / `error` 为 false，processingState 相应为 ready / buffering / idle / error。这表示**播放意图**，不表示此刻声音已经出来。
+- 媒体元数据由 `mediaKey`（trackId、title、caption、duration、source、isAiGenerated）去重。`MediaItem` 含 `id=trackId`、`album=Midnight FM`、`title`、`artist`（`Midnight FM · On Air` 或 `Midnight FM · Backup`）、`duration`、`caption` 与 `isLive: true`。无 track 时若存在旧 item 则清空，冷启动不主动发 null。
+- 封面没有服务端字段：封面位是内置 3 张策划图片（`assets/images/media_art_{lamp,city,forest}.jpg`），`selectMediaArtName(trackId)` 按 id 稳定散列选取。`artUri` 通过 `path_provider.getTemporaryDirectory()` 写到 app 临时目录的 `midnight_fm_<art>.jpg` 再以 `file://` 提供（Android audio_service 不接受 `android.resource`）；asset 字节只加载一次并按长度复用，晚到的加载只在该 mediaKey 仍是当前曲目时补写 artUri。这是封面位复用，不是歌曲真实封面。
+
+Android 侧在 `AndroidManifest.xml` 注册 `audio_service` 的 `AudioService`（`foregroundServiceType=mediaPlayback`）与 `MediaButtonReceiver`，运行时由 audio_service 创建 `MediaSession`；`AudioService.init` 在 `main.dart` 中设置通知渠道 `com.midnightfm.ai_radio.playback`、`androidNotificationOngoing: true`、`androidStopForegroundOnPause: true`。audio_service 按 handler 的 playing intent 进入 / 退出前台服务并持有 wake lock。**媒体键路由的系统前提**是应用拥有已 started 的 `AudioTrack`：Android 用 `AudioPlaybackConfiguration` 的 active 状态选择 media button session。当前 just_audio / Media3 路径在 Pixel 8 / Android 17 的 `dumpsys` 中已出现 `state:started` 的 AudioTrack、指向本应用的 Media button session、`isForeground=true` 与 PARTIAL_WAKE_LOCK；暂停与 sleep 到期会变为 paused 并释放 FGS / wake lock。Unit fake 无法证明这条系统链路，只能由真机验证。
+
+### 5.3 平台声明与权限
+
+- Android：使用 `INTERNET`、`MODIFY_AUDIO_SETTINGS`、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`。`RECORD_AUDIO` 通过 manifest merger 的 `tools:node="remove"` 移除（依赖仍可能带进来）；lean-launch 版本没有麦克风权限、没有录音路径。`network_security_config.xml` 的 base 禁止明文，仅 `localhost` / `127.0.0.1` / `10.0.2.2` 例外；其余 host 必须 HTTPS。
+- iOS：`Info.plist` 带 `UIBackgroundModes: audio`，没有 `NSMicrophoneUsageDescription`；`NSAppTransportSecurity.NSAllowsLocalNetworking = true` 只服务本地开发。`Podfile` 与 Xcode 工程最低为 iOS 15.0。
+- release 构建默认只使用 HTTPS bootstrap / api / cdn / web origin；debug 默认指向开发者本机的本地服务。明文 localhost 例外只用于 debug 开发。
+
+## 6. 启动、flags 与发布门禁
+
+`LaunchEnvironment` 是编译期环境；`LaunchBootstrapRepository` 按 **network（2.8 s 超时）→ 上次有效 SharedPreferences 缓存 → 内置 fallback** 返回，`LaunchBootstrap.parse` 校验 schema=1、URL、邮箱、semver 与必需字段；只有有效文档才写缓存。内置 fallback 用当前环境的 origin 构造 api/cdn/web、`fallback_playlist_url`（`<apiOrigin>/manifests/fallback.json`）、支持邮箱，并令 min/latest 为 `launchAppVersion`（当前 `1.0.0`）。
+
+`LaunchFlagsController` 冷启动若内存 / 磁盘有上次有效 config，则立即显示（即使过期也标记 stale）再后台校验；无缓存才等网络，失败给 `LaunchFlags.safeDefault()`。`GET /v1/config` 用 `If-None-Match`，304 只刷新时间戳；其余成功响应整体替换并写缓存。刷新间隔取 `max(ttl_sec, 60s)`；失败保留 last good 并有 5 → 15 → 30 → 60 s、20% jitter 的重试；同一时刻只有一个 in-flight 请求；App 进后台停 timer，回前台立即刷新。安全默认里 `radio_playback=true`、`text_song_request=true`、`report_button=true`、`library_browse=true`；`live_song_generation`、`voice_call_in`、`ai_dj_live_voice`、`private_room` 等均为 false，且 UI 不消费这些旧能力。
+
+shell 的门禁顺序与覆盖规则（`launch_shell.dart`）：
+
+| 条件 | 显示 | 来源 / 行为 |
 | :--- | :--- | :--- |
-| `room.snapshot` | 整个 `RoomSnapshot` | 如果事件 `version` 不低于本地版本则整体替换 |
-| `playback.changed` | `playback_state`、`current_track`、`started_at`、`next_track` | 重置 elapsed 为 0，按事件 version 更新 |
-| `queue.updated` | `play_queue`、`generation_queue` | 同版本整组替换，顺序以服务端为准 |
-| `room.mic_changed` | `mic_holder_session_id`、`expires_at` | 用于判断麦位是否被占用 |
-| `dj.status_changed` | `dj_state`、`transcript` | 空 transcript 不覆盖最近一次有效字幕 |
+| 欢迎确认未加载，或 bootstrap 首次加载中 | `_LaunchSplash` | 不需要单独加载页文案 |
+| bootstrap 无结果 | `_LaunchBootstrapError` + 重试 | 网络失败通常已被 repository 转成缓存或内置 fallback |
+| 维护开启 | 维护门禁，`Check again` 触发 flags 与 bootstrap 重取 | `flags.maintenance?.enabled ?? bootstrap.maintenanceEnabled`，message 同理 |
+| `compareLaunchVersions(launchAppVersion, minSupportedVersion) < 0` | 更新门禁；仅在对应平台 store URL 非空时出现 `Update the app` | `flags.release?.minSupportedVersion ?? bootstrap.minSupportedVersion` 与 latest 同理；store URL 只从可选的 `flags.release` 取，绝不伪造 |
+| 首次安装尚未确认 | 欢迎页，`Start listening`；无 18+ 勾选框，页脚是 `18+ only`，另显示 `AI-generated music` | 一次点击在同手势中调用 `TimelineController.start()`，并写 SharedPreferences |
+| 已确认欢迎且无门禁 | 三 Tab 外壳 | 启动后 post-frame 自动 `start()`；后续冷启动不再显示欢迎页 |
 
-所有事件 envelope 都是 `{event, room_id, version, timestamp, payload}`。未知 event 忽略但记录诊断信息；JSON 字段缺失或类型不符时丢弃该事件并保留旧状态。连接断开后进入 `reconnecting` 并做截至 10 秒的指数退避；每次恢复连接先重新 GET state，再接受新事件，防止丢事件留下陈旧状态。
+门禁优先级：维护门禁先于更新门禁；门禁期间即使有 `_autoStartRequested` 也不会构建主页面；门禁解除后 `_gateWasActive` 触发 `onGateCleared()`（不要求再点击；sleep hold 除外），并让恢复逻辑重新加入直播。`serverRefreshSignal` 增加或从重连 / 错误 / fallback 恢复成 live 时，shell 会额外 `refreshNow()` flags，但不暴露任何调试 / flags / TTL / RTT / schedule 文案。
 
-### 4.3 时间推进
+主界面总是有 `On Air` 和 `Request` 两个 Tab；`Library` 仅在 `library_browse.enabled` 为真时出现，flag 关闭时即使当前选中也会退回 `On Air`。`report_button.enabled` 控制 Report 入口；`text_song_request.enabled` 控制 Request 表单与 Library 行内 Request，Request Tab 始终存在但会显示停用说明。页面访问用 `_visited` 懒构建并保留在 `IndexedStack` 中。
 
-- `elapsed_seconds` 与 `generation_queue[].eta_seconds` 每秒本地递减，并在当前曲目 duration 处封顶。
-- 前台、后台恢复、WS 重连后都重新读取状态校准；不能只依赖本地计时。
-- 当 `playback_state == 'paused'` 时 elapsed 不前进；`dj_holding` 时按快照原值显示。
+## 7. 本地偏好、guest 会话与分享
 
-## 5. 音频播放链路
+| 数据 | Key / 存储 | 行为 |
+| :--- | :--- | :--- |
+| 欢迎已确认 | SharedPreferences `ai_radio_launch_welcome_confirmed_v1` | 成功确认即写；失败不影响本次启动 |
+| Liked / Recent | SharedPreferences `ai_radio_local_favourites_v1`、`ai_radio_local_recent_v1` | `SavedTrack` JSON 快照；严格逐条校验，损坏条目跳过；写失败仍保留内存状态 |
+| guest token | `flutter_secure_storage` key `ai_radio_guest_token_v1`；`InMemoryGuestTokenStorage` 兜底 | `GuestSession` 单飞发 `POST /v1/session`；临近到期 60 s 刷新；401 时失效并强制刷新一次；token 过期则重取 |
+| bootstrap / flags / fallback manifest 缓存 | SharedPreferences 对应 key | 仅作启动可恢复缓存，见第 4、6 节 |
 
-### 5.1 传输与格式
+`LocalLibraryController` 的 Recent 规则：每秒读 `TimelineState`，只在 `isPlaying && hasTrack` 时累计同一 trackId；连续播放 5 s 后写入一次（`localLibraryRecentThreshold`），切歌或停止累计重置。`addRecent` / `toggleFavourite` 都以 id 去重：Recent 最新在前、最多 20 条；Liked 无数量上限，新收藏插到最前。只有本设备，不写服务端；重装 / 清数据丢失，不能作为跨设备事实。
 
-listen WS 发送二进制帧：48 kHz、单声道、signed PCM16 little-endian，20 ms 一帧（960 样本 / 1920 字节）。App 不做转码，不做 HLS。
+`GuestSession` 使用内存缓存 → storage。点歌及轮询自己请求的接口在需要时通过 `ensureToken()` 取 token，并以 `Authorization: Bearer <guest_token>` 发送；举报走 `peekToken()`，只复用已有 token，不会为举报新建会话，无 token 时用无认证请求。点歌 / 拉取请求遇 401 会 `refreshAfterUnauthorized()` 并保留同一幂等键重放一次；举报带 token 遇 401 会改为不带 Bearer 重试一次。不把 token 放进日志或分享链接。App 的 session body 不发 `client_session_id` 或 `device_id`，也不发送会让 Web 走 cookie 分支的 `X-Radio-Client`；它从 JSON body 读 `guest_token`。
 
-### 5.2 播放适配层
+`launch_links.dart` 仅做两件事：把 `bootstrap.webOrigin` 组成 `/?track=<uuid>` 分享链接（`share_plus` 传标题、caption、URL）；用 `url_launcher` 打开可选商店 URL 与 `mailto:` 支持邮箱。没有 Universal Link 要求，也不为点赞 / 最近 / sleep / 分享做后端写入。
 
-- `AudioPlaybackPort` 是平台无关接口：`start(url)`、`stop()`、`setMuted(bool)`、`bufferedMillis` 与状态流。
-- Dart 侧 `PcmRingBuffer` 保存 PCM 数据，初始预缓冲 160 ms；缓冲超过约 650 ms 时丢弃最旧数据至约 180 ms，避免累积延迟。
-- 播放端口由 `flutter_pcm_sound 3.3.3` 适配为 `PcmSoundSink`；Android 使用系统 `AudioTrack`、iOS 使用 `AVAudioEngine` 输出。平台通道自研仍是延迟或稳定性不达标的后续备选，不在 v1 交付范围。
-- 首次开始收听必须由用户点按主播放按钮触发；本地收听状态与电台全局 `playback_state` 分离。
-- 全局 `pause/resume` 不在 v1 的直播主页暴露，主按钮只控制本机是否收听；电台当前是否在播仍以快照展示为准。
-- 音频焦点丢失（来电、其他 App 播放）时暂停本机播出；恢复后由用户手势或明确的音频焦点回调恢复。
+## 8. 失败处理摘要
 
-### 5.3 后台播放
+| 失败 | 客户端行为与恢复 |
+| :--- | :--- |
+| bootstrap 获取失败 | 用缓存，或用内置 fallback；无网络、超时、非法 schema 都在 repository 内转为这一层级 |
+| `/v1/config` 获取 / 解析失败 | 保留 last good（或 safe defaults），按 5/15/30/60 s jittered backoff 重试；不弹全屏错误，不阻塞已加载 UI |
+| `/v1/station/now` 启动失败 | 2 次（350 ms 间隔）→ fallback manifest → fallback 循环；每 15 s 尝试回 live |
+| 轮询或边界取 `now` 失败 | 单次轮询 900 ms 后重试；连续 2 次 / 边界最多 3 次后进 fallback；每 15 s 尝试恢复 live |
+| 可听播放卡住 / port error / completed 异常 | 前台 7 s 位置不前进才判停滞，进入 `reconnecting` 并重取 now；后台不启用位置静止判定。port error 走同一路径 |
+| 服务端维护 / 禁播 / 403 / 503 | 停音进 `error`，递增 `serverRefreshSignal`，让 shell 刷新 flags；门禁解除后可自动恢复；本地 `onGateCleared` 仍尊重 sleep / 用户暂停锁存 |
+| 点歌 / 拉取请求 401 | 点歌 `invalidate()` 后强制刷新 token，再重放原请求一次（保留同一个 Idempotency-Key）；举报有 token 时改为无 Bearer 重试一次 |
+| API 校验 / 网络错误 | 统一转成 `LaunchApiException`（含 ProblemDetails 或 `NETWORK_ERROR`）；页面显示本地英文文案，不展示原始异常、code 或 detail |
+| audio_session 不可用或被拒 | `JustAudioTimelinePort.play()` 抛 `StateError`；controller 把 load/seek/play 失败转 `error` 并停 port，不报告 playing intent（F1 回归，已有测试） |
+| `AudioService.init` 失败 | `main.dart` 捕获并 `debugPrint('Midnight FM: audio service unavailable: …')`，继续运行 UI / 音频主路径，但没有系统媒体面集成的保证 |
 
-iOS 已配置 `UIBackgroundModes: audio` 与音频会话。Android 在 v1 中没有前台服务或媒体通知，后台播放不保证持续；锁屏元数据尚未实现。两端的后台行为均需在真实设备上验证，未通过验证前不作为发布保证。
+## 9. lean-launch 明确不包含（NOT in current launch）
 
-## 6. 麦克风链路
+以下均不属于 2026-12-19 的 lean-launch 发布面。旧代码、旧 DTO、flags 字段或旧 md 文档中出现它们，不代表当前可达功能；旧文档的 5 屏 / 4 Tab 流程同样不是当前信息架构。
 
-```mermaid
-sequenceDiagram
-  participant UI as 连麦页
-  participant Ctrl as 控制面
-  participant Media as 媒体面
-  UI->>UI: 用户点按「连麦」→ 麦克风权限检查
-  UI->>Ctrl: POST /api/v1/rooms/main/mic/acquire
-  Ctrl-->>UI: mic_lease_token, expires_at
-  UI->>Media: WSS /ws/media/rooms/main/mic?token=…
-  UI->>Media: PCM16 16 kHz mono，640 字节 / 20 ms，可乘输入增益
-  UI->>Ctrl: POST /api/v1/rooms/main/mic/release
-```
+| 项目 | 状态 |
+| :--- | :--- |
+| AI 主播「暖暖」、AI DJ / TTS 串场、MOSS-Live / 语音主持 | **NOT current launch**。`ai_dj_live_voice` 仅作为兼容 config 字段被解析，默认禁用；当前 UI 无此入口 |
+| 连麦 / `voice_call_in` / 麦克风采集 / 实时语音聊天 | **NOT current launch**。`voice_call_in` 默认 false，Android 移除录音权限，iOS 无麦克风用途声明 |
+| 控制面 `/ws/rooms/*`、`room.snapshot` 等实时事件、房间快照 | **NOT current launch**。当前无任何 WebSocket 连接；直播状态只来自 `/v1/station/now` |
+| 媒体面 WebSocket、48 kHz PCM16 流、PCM ring buffer、20 ms 帧 | **NOT current launch**。当前只通过 HTTP(S) 播放 AAC `.m4a` |
+| `/api/v1/rooms/:roomSlug/*` 旧房间 API（state、play-cached、skip、pause/resume、mic、tracks/regenerate/pin…） | **NOT current launch**。当前 App 不调用，也不通过 `AppConfig` 旧配置文件装配 |
+| 私有房间、多房间、房间切换；`private_room` / active room slug | **NOT current launch**。只有单一共享直播时间线 |
+| 五屏（On Air / Request / Live / Queue / Library）、底部四 Tab、生成队列 UI、队列等待策略页、独立 Library 页面 | **NOT current launch**。当前是 On Air / Request / Library 三 Tab；Library 内仅 Songbook / Liked / Recent 三个子书架 |
+| 连麦页、直播页上的 queue 页、PCM 直播播放 | **NOT current launch**。旧 `features/{live,queue,on_air,...}`、`RadioApp`、`core/{room,realtime,mic,audio/audio_controller,pcm_*}` 未从入口挂载 |
+| 生成队列推进、完整参数点歌 UI（title / lyrics / vocal_style / language / target_duration_sec / wait_policy） | **NOT current launch UI**。这些字段仍在服务端请求契约中；App 只发送 `prompt` 或 `track_id`，未提供这些输入控件或队列页。默认 `live_song_generation.enabled=false`；如服务端启用，queued 结果以请求轮询呈现，不是单独队列界面 |
+| 多语言 UI、本地化 / RTL、账号登录、个人档案、云端 Liked / Recent | **NOT current launch**。UI 仅英文、无账号；Liked / Recent 仅本设备 |
+| 可拖动 seek、用户跳歌、从上一次暂停 offset 无缝续播、离线缓存下载 | **NOT current launch**。进度只读，暂停属于本设备，Play 重新取 `/now` 加入直播 |
+| 服务端真实专辑封面、听众数 / presence、推送通知、Web 控制台等价物 | **NOT current launch**。封面位复用内置 3 张图片；没有在线人数入口 |
 
-- 仅当用户进入连麦页并点按开始后才请求权限与租约；离开或到期必须 release。
-- 设备采集若为 44.1/48 kHz，重采样到 16 kHz、单声道、PCM16 LE；使用 `echoCancellation`/`noiseSuppression`/`autoGainControl` 可配置项并实测。
-- 输入增益范围 0–2.0；静音/关闭由上送缓冲区控制，不依赖修改系统音量。
-- `MIC_OCCUPIED` 显示麦位被占用，不建立本机采集；租约时长 90 秒，以 `expires_at` 为准并在 00:00 自动释放。
-- `DJ_STATE` 由 `dj.status_changed` 提供：`idle/listening/thinking/speaking` 映射 UI 状态文案，不从本机 VAD 猜测。
-
-## 7. 失败处理与可观测性
-
-- 网络层错误统一映射为 `RadioApiException(status, code, userMessage)`；已知业务码使用固定中文文案，未知错误用「电波暂时走远了，稍后再试」一类泛化提示，不把异常文本直接暴露给界面。
-- `connectionStatus`：`connecting / connected / reconnecting`；断网、重连中不阻塞用户浏览曲库或编辑点歌。
-- 所有写操作有 submitting 状态，按钮禁用防重；对点歌提交带 `Idempotency-Key`（UUID v4），用户双击只发送一次。
-- 本版本不接第三方分析 SDK、不记录音频内容；调试日志不打印 `mic_lease_token`、完整 prompt/歌词或会话 ID。
-- 无持久离线数据：断网可阅读已加载的曲库结果，但不能播放或提交新动作。
-
-## 8. 安全与权限边界
-
-- App 内不包含服务端密钥、`MOSS_API_KEY` 或内部 token。
-- 麦克风只在连麦期间采集，语音仅通过媒体面 WSS 上行，不上传到其他地址；关闭页面即停止和释放。连麦开始前，界面说明语音用于本次对话且不要提供敏感信息。
-- 点歌 prompt 会出现在公开歌单；提交前界面提示不要填写个人或敏感信息。
-- release 构建由 `AppConfig` 强制要求 HTTPS/WSS；本地开发的明文 HTTP 只在 debug 构建允许，Android 的 cleartext 例外仅覆盖本机开发地址。
-- `client_session_id` 是匿名关联 ID，非鉴权凭证；不放入日志或分享链接。
-
-## 9. 非目标
-
-- 不实现私享房、多房间、登录、付费、歌单编辑、下载离线音频、社交动态、推送营销。
-- 不重写 Web 客户端；不改变控制面数据库模型；`track_no` 等现有 DTO 字段原样消费。
-- 不实现歌曲流式生成边生成边播；仍消费 48 kHz 成品混音流。
+旧 `AppConfig`、`ActiveRoomSlugNotifier`、`effectiveAppConfigProvider` 与 `AI_RADIO_CONTROL_URL` / `AI_RADIO_MEDIA_URL` / `AI_RADIO_ROOM_SLUG` 是 legacy 配置；lean-launch 只读 `launch_bootstrap.dart` 中的 `AI_RADIO_BOOTSTRAP_URL` / `AI_RADIO_API_ORIGIN` / `AI_RADIO_CDN_ORIGIN` / `AI_RADIO_WEB_ORIGIN`。

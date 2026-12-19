@@ -1,5 +1,7 @@
 # 私人房间（Private Room）实验设计与演进规划
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 本文档定义 **AI Radio** 私人房间（1v1 独享电台）的产品定位、实验验证期最小可行方案（MVP）、最小化架构与协议扩展，以及后续商业化与体验演进方向。
 
 当前处于**体验与架构实验阶段**：优先验证“持续流动的轻音乐电台 + 随时开口的 1v1 语音陪伴 + 语音控声场”的交互粘性与技术可行性，**不包含**账号登录、支付计费、复杂长期记忆与多节点调度。

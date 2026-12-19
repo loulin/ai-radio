@@ -1,164 +1,145 @@
-# Midnight FM — AI Radio
+# Midnight FM
 
 [English](./README.md) | [简体中文](./README.zh-CN.md)
 
-> **A 24/7 conversational AI public radio station.**  
-> Tune in anytime, request custom songs without breaking the broadcast, or raise your hand to speak with **Nuannuan**, the station's AI host.
+**AI-generated late-night live radio — one shared, strictly live station.**
 
----
+**Status: current lean-launch product, 2026-12-19.** This README describes only the mounted launch product: `app/lib/src/app/launch_radio_app.dart`, `web/src/launch/`, and `service/src/modules/launch`. The older conversational AI host, PCM broadcast and private-room design is not current; it is kept only as a historical appendix in [docs/README.md](./docs/README.md).
 
-## Why AI Radio?
+## What the lean launch is
 
-Most AI music tools make you type a prompt and stare at a loading spinner. **Midnight FM** flips that experience into a live radio station where **conversation, playback, and music generation run independently**:
+Midnight FM is a single shared radio station whose clock-driven schedule plays AI-generated tracks. There is no account: no sign-in, name or email. Listening needs no token; write actions use a server-issued anonymous guest token for rate limits. Product UI copy is English only.
 
-- **AI Voice Host (MOSS-Live 1.1)** — In **Talk Live**, speak with Nuannuan, the station's AI host. Ask for a new track, switch moods, replay a favorite, or chat while a song is being made.
-- **Non-Blocking Song Queue** — Song requests enter a fair async queue with live ETA estimates. The radio never goes silent while new tracks render.
-- **Wait Your Way** — While your custom song is in the oven, choose to **wait with DJ banter** or **spin a matching track from the library** first.
-- **Broadcast-Grade Mixing** — Single-mix-per-room 48 kHz audio stream. Tracks play to their natural ending, then leave a configurable `TRACK_GAP_MS` breathing gap (default `2000ms`) before the next track; manual skips still use a quick fade, and Nuannuan or a caller automatically ducks the music by `-14 dB`.
-- **Always-On Auto DJ** — Every 15 seconds the service keeps one low-priority track buffered for the current time slot (morning folk, afternoon City Pop, sunset synth-pop, late-night Lo-Fi). Tracks default to a typical 3 minutes 30 seconds; set `AUTOFILL_ENABLED=false` to turn it off or `AUTOFILL_TARGET_DURATION_SEC` to tune the length (15–300 seconds).
-- **Self-Managing Library** — Pinned favorites and active playback stay protected. The default limits are 1,000 available tracks and 8 GiB; when space is needed, the service reclaims generated tracks first. Curated and imported catalog tracks are not auto-evicted.
+| Area | Current behaviour |
+| :--- | :--- |
+| Entry | One `Start listening` action. The 18+ note lives in the legal/footer, not in a blocking checkbox. |
+| On Air | Shows the current track, caption, read-only live progress, `Up next`, play/pause, mute, like, share and a `More options` menu. This is a Flutter tab and the Web main stage. |
+| Strict live | Progress is display-only: no seek, scrub, skip or next-track play. Pause stops this device only. `Play` (including a system media control) fetches a fresh `GET /v1/station/now` and rejoins the current live point; the UI says `Play rejoins the live station.` |
+| Request | Text request form. The default path is library-first: a match returns `library_match` and is scheduled after the current track. If no acceptable match remains, the response is `no_match` plus up to three requestable `similar_tracks`. Library rows use `Request` as their primary action. |
+| Library | Flutter tabs are `Songbook`, `Liked` and `Recent`; the Web drawer uses `Browse`, `Liked` and `Recent`. Search calls `GET /v1/library?q=` and ranks title, caption, tags, vocal style and language (controlled vocabulary plus synonyms; no embedding model). Liked and Recent stay on this device. Recent is newest-first, deduplicated and capped at 20; it is recorded after 5 seconds of continuous playback in Flutter and 3 seconds in Web. |
+| Sleep timer | `15`, `30` or `60` minutes, or cancel. The last 30 seconds fade to silence, then playback pauses and stays paused. A later manual `Play` rejoins live and restores volume. |
+| Share | Share the current or requested track as `https://radio.lodejs.org/?track=<uuid>`. The landing calls `GET /v1/tracks/:id`; it still resolves after the track has left the air and offers a live listen action. |
+| System media | Flutter uses `audio_service` for the Android notification / iOS Now Playing surface, with remote play/pause, caption and artwork (one of three bundled `media_art_*.jpg` images selected deterministically from the track id). Web uses Media Session metadata plus play/pause/stop handlers. Neither exposes seek or skip. |
+| Report | `Report this track` opens from On Air More options and from each Library row More options. Reasons, optional details, rate limits and operator takedown via the internal launch API are in place. |
 
----
+Exact launch labels include `On Air`, `Request`, `Library`, `Songbook`, `Browse`, `Liked`, `Recent`, `Start listening`, `AI-generated music`, `Pause`, `Play`, `Up next`, `More options`, `Save to Liked`, `Remove from Liked`, `Share this track`, `Sleep timer` and `Report this track`.
 
-## Architecture at a Glance
+### Not in the current lean launch
 
-| Component | Path | Port | Responsibility |
+| Excluded from launch | State |
+| :--- | :--- |
+| AI host 暖暖, MOSS-Live 1.1, two-way voice / 连麦 | Not enabled. `voice_call_in.enabled` and `ai_dj_live_voice.enabled` are false in the default config; there is no launch entry point. |
+| PCM stream, 48 kHz mix, ducking, WebSocket room playback | Replaced by an HTTP timeline and ordinary audio files (`m4a`). Legacy room writes return `410 LEGACY_API_DISABLED` unless `AI_RADIO_LEGACY_ROOM_API_ENABLED=true` is set for old debugging. |
+| Private rooms / room switching | `private_room.enabled=false`; the launch uses one shared station. |
+| Separate generation-queue screen and wait-policy selection | Not in the launch UI. Live generation is disabled by default (`live_song_generation.enabled=false`); a `queued` request status exists for deployments that explicitly enable it. |
+| Old five-screen app / four-state Web | The mounted clients are `LaunchShell` (three tabs) and the lean Web launch app (On Air stage plus Request and Library drawers). Legacy screens remain in the tree but are unmounted. |
+| Multi-language UI / RTL | Launch UI copy is English only. The old `web/src/i18n/` messages are legacy. |
+| Browser WebGPU generation, paid subscription, cloud live relay, official ACE API | Flags default to false. |
+| Account, cross-device sync, listener count | Not implemented in the launch; no fake numbers. |
+| Store links | The update gate shows a store button only when `PUBLIC_IOS_STORE_URL` / `PUBLIC_ANDROID_STORE_URL` is a non-empty HTTPS URL. Defaults are empty. |
+
+## Architecture at a glance
+
+| Component | Path | Local port | Current role |
 | :--- | :--- | :--- | :--- |
-| **Control Plane** | `service/` | `:3300` | NestJS + PostgreSQL (MikroORM). Room state, fair song queue, ETA estimation, mic lease locks, and WebSocket broadcasts. |
-| **Media & Music Worker** | `media-worker/` | `:3310` | Python FastAPI. MOSS-Live 1.1 voice bridge, 48 kHz real-time mixer & ducking, ACE Music worker (`mock` or `http`), and local audio storage. |
-| **Web Console** | `web/` | `:3320` | React 19 + TypeScript + Vite. A four-state cinematic night room — Welcome, On Air, Voice, Discover — with a frosted glass drawer for requests, library, queue, stations and sound field settings. Interface copy is available in ten languages, including RTL Arabic. |
-| **Mobile App** | `app/` | — | Flutter (iOS / Android). Five screens: on air, request, live, queue, library; PCM playback and microphone uplink. See [mobile docs](./docs/mobile/README.md). |
+| Control plane | `service/` | `3300` | NestJS + PostgreSQL/MikroORM. Launch API under `/v1`; persisted virtual timeline; flags, guest token, requests, reports and takedown; local CDN proxy and fallback manifest. |
+| Web client | `web/` | `3320` | React 19 + TypeScript + Vite. `src/launch/`: HTMLAudioElement timeline player, Media Session, localStorage Liked/Recent, sleep timer, share landing. |
+| Flutter client | `app/` | — | iOS/Android. `just_audio` + `audio_session` + `audio_service`; Riverpod `TimelineController`; `RadioAudioHandler` for Now Playing. |
+| Media worker | `media-worker/` | `3310` | Local read-only CDN file route `/media/v1/cdn/*`, used by the control plane `/tracks/:file` proxy in local development. Legacy voice, mixer and generation endpoints are not part of launch playback. |
 
----
+Playback path: `bootstrap.json` -> `GET /v1/config` -> `GET /v1/station/now` -> the CDN URL from `audio_path` -> `m4a` played by `just_audio` (app) or an `HTMLAudioElement` (Web). Clients use an RTT-corrected server clock, seek once to the calculated live offset, poll `GET /v1/station/now` every 15 seconds and apply a changed `schedule_version` only at a track boundary. After retries fail they use the clock-aligned fallback manifest at `/manifests/fallback.json` (`Backup playlist`). No WebSocket room state and no PCM stream participate in launch playback.
 
-## Quick Start
+Client implementation split: the Flutter `TimelineController` owns the timeline state machine over a `TimelineAudioPort` (`JustAudioTimelinePort`), while `audio_session` is the single audio-focus owner and `RadioAudioHandler` mirrors state to the system media surface. Web `useTimelinePlayer` wraps one `HTMLAudioElement`, preloads the next track, and uses a real WebAudio analyser when the browser provides one. Both clients use `GET /v1/config` for `radio_playback`, `text_song_request`, `library_browse`, `report_button`, maintenance and release gates; disabled entries are hidden.
 
-### Prerequisites
+### Launch HTTP surface
 
-- **Node.js** & **pnpm**
-- **PostgreSQL** (local instance or via the container setup below)
-- **Python 3.11+** & **uv**
-- *(Optional)* **Flutter 3.44+** for the mobile app
-- *(Optional)* **ffmpeg** for Opus transcoding, and a **MOSS-Live API Key** for live voice features
+| Method and path | Purpose |
+| :--- | :--- |
+| `GET /v1/config` | Feature flags, kill switches, maintenance, release gate, model provider and server time. ETag/TTL cached. |
+| `POST /v1/session` | Issue an anonymous guest token (Web: HttpOnly cookie; app: Bearer token). No user account exists. |
+| `GET /v1/station/now` | Current track, `server_time_ms`, `schedule_version`, `offset_sec`, `ends_at_ms`, `next_track`. |
+| `GET /v1/library?q=&limit=&offset=` | Available, non-taken-down library with semantic ranking for a query. |
+| `POST /v1/requests` | Text request (`prompt`) or direct track request (`track_id`); returns `library_match`, `queued` or `no_match`, with real queue position / ETA fields where available. |
+| `GET /v1/requests/:id` | Status of the calling guest token's request. |
+| `GET /v1/tracks/:id` | Share-landing track metadata; available to links even after the track is no longer on air. |
+| `POST /v1/report` | Report a track by reason, with optional details. |
+| `GET /tracks/:file`, `GET /manifests/fallback.json` | Local audio proxy (Range/HEAD) and the clock-aligned fallback manifest. |
+| `/internal/v1/launch/*` | Operator-only flags, takedown and status (requires `X-Internal-Token`). |
 
-### 1. Install Node Dependencies
+## Run locally
 
-From the repository root, enter the product directory. All following commands run from `products/ai-radio/`:
+Prerequisites: Node.js >=22.17, pnpm 10.33, PostgreSQL, Python 3.11+ and `uv`, and Flutter for the app. Commands below run from the repository root and enter `products/ai-radio/` first.
 
 ```bash
 cd products/ai-radio
-pnpm install --ignore-scripts
-```
-
-### 2. Initialize PostgreSQL & Seed the Default Station
-
-```bash
+pnpm install
 cp service/.env.example service/.env
 createdb ai_radio
 pnpm -C service run mikroorm:migration:up
-pnpm -C service run mikroorm:migration:check
 pnpm -C service run seed
-```
 
-### 3. Set Up the Python Media Worker
-
-```bash
 cd media-worker
 cp .env.example .env
 uv venv && source .venv/bin/activate
 uv pip install -r requirements.txt
 cd ..
+
+./scripts/dev.sh   # service :3300, media-worker :3310, web :3320
 ```
 
-Open `media-worker/.env` and configure:
-- `MOSS_API_KEY`: Your MOSS-Live 1.1 key (default DJ voice: **Nuannuan / 暖暖** `6c3152b1-1d4f-4e49-ade3-09f447712fec`). Leave empty to run in offline standby mode.
-- `ACE_BACKEND`: Defaults to `mock` for instant offline testing. To connect a local ACE Music server, set `ACE_BACKEND=http`, `ACE_API_HOST=127.0.0.1`, and `ACE_API_PORT=23765`.
+Open http://127.0.0.1:3320 and press `Start listening`. `./scripts/dev.sh` starts the NestJS service, the Python media worker and the Vite dev server. `pnpm -C service run dev`, `pnpm -C web run dev` and the Flutter command below can also be run separately.
 
-### 4. Launch All Services
+Flutter app:
 
 ```bash
-./scripts/dev.sh
-```
-
-To run with a live local ACE Music backend:
-
-```bash
-ACE_BACKEND=http ACE_API_PORT=23765 ./scripts/dev.sh
-```
-
-Open `localhost:3320` in your browser, click **Tune In**, request your first song, or click **Talk Live** to chat with Nuannuan.
-
----
-
-## Local Music Files
-
-Playable audio lives under `media-worker/data/audio/`. Each track's `storage_key` is relative to that directory:
-
-```text
-media-worker/data/audio/tracks/<station-id>/<audio-id>.opus
-```
-
-List every available track with its stable number and local path:
-
-```bash
-curl -s 'http://127.0.0.1:3300/api/v1/rooms/main/tracks?limit=100' \
-  | jq -r '.items[] | select(.audio_status == "available") | "#\(.track_no)\t\(.caption)\tmedia-worker/data/audio/\(.storage_key)"'
-```
-
-`track_no` is assigned in creation order and never changes. Archived tracks keep their metadata and number, but their audio file has been removed.
-
-Use the download button on the current-track card, queue, or an available library row to save the Ogg Opus file as `<number> - <caption>.opus`.
-
----
-
-## Containerized Development
-
-Run PostgreSQL, the NestJS Control Plane, and the Web Console in containers while keeping the Media Worker and ACE Music inference on the host machine (for local GPU/audio access):
-
-```bash
-./scripts/container.sh up        # Default ports: 13300 / 13320 / 55433
-./scripts/container.sh verify
-./scripts/container.sh down      # Preserves database volume
-```
-
-To override ports and match the standard local ports:
-
-```bash
-AI_RADIO_SERVICE_PORT=3300 AI_RADIO_WEB_PORT=3320 \
-  ./scripts/container.sh up
-```
-
-See [Containerized Development Guide](./docs/development/container-dev.md) for topology, images, and troubleshooting.
-
----
-
-## Testing & Verification
-
-```bash
-# Control Plane (NestJS)
-pnpm -C service run typecheck
-pnpm -C service run test
-
-# Web Console (React + Vite)
-pnpm -C web run typecheck
-pnpm -C web run test
-pnpm -C web run build
-
-# Media & ACE Worker (Python)
-pytest media-worker/tests
-
-# Mobile App (Flutter, optional)
-cd app
+cd products/ai-radio/app
 flutter pub get
-flutter analyze
-flutter test
+flutter run
 ```
 
----
+Debug defaults target `127.0.0.1`: bootstrap `http://127.0.0.1:3320/bootstrap.json`, API and CDN `http://127.0.0.1:3300`, web origin `http://127.0.0.1:3320`. On an Android device or emulator run `adb reverse tcp:3300 tcp:3300` and `adb reverse tcp:3320 tcp:3320` first. The bootstrap/fallback environment can be overridden with `--dart-define` values `AI_RADIO_BOOTSTRAP_URL`, `AI_RADIO_API_ORIGIN`, `AI_RADIO_CDN_ORIGIN` and `AI_RADIO_WEB_ORIGIN`.
+
+Local playback needs available tracks and their CDN `.m4a` files under `media-worker/data/`; that data directory is gitignored and a fresh clone does not contain the generated catalogue. The import and CDN preparation tooling is in `scripts/launch/` (`import-ace-catalog.mjs`, `prepare-cdn-audio.sh`). No MOSS or ACE inference service is needed for the default launch path.
+
+## Production origins
+
+| Use | URL |
+| :--- | :--- |
+| Web / share landing | `https://radio.lodejs.org` |
+| API | `https://radio-api.lodejs.org` |
+| CDN | `https://radio-cdn.lodejs.org` |
+| Bootstrap | `https://radio.lodejs.org/bootstrap.json` |
+| Privacy / Terms | `https://radio.lodejs.org/privacy` / `https://radio.lodejs.org/terms` |
+| Support | `radio-support@lodejs.org` |
+
+These are the release defaults in `web/public/bootstrap.json`, `web/src/launch/bootstrap.ts`, `app/lib/src/core/launch/launch_bootstrap.dart` and `service/.env.example`. This repository snapshot does not prove that hosting, DNS or TLS for these URLs is deployed.
+
+## Tests and verification boundary
+
+```bash
+pnpm -r typecheck
+pnpm -r test
+pnpm -r build
+cd app && flutter analyze && flutter test
+```
+
+`pnpm -r` covers `service` and `web`; scripts exist in the root, service and web `package.json`. `flutter test integration_test/launch_e2e_test.dart -d <device-id>` exercises the launch flow against the local stack after the `adb reverse` commands above.
+
+As of 2026-12-19, the repository snapshot passed `flutter analyze --no-pub` (clean), `flutter test --no-pub` (482 passed), web tests (20 files / 163 tests) and web typecheck; Android and iOS simulator builds succeeded. Same-day internal device records (not distributed with the repository) report Android Pixel 8 checks for system media keys, background playback and the sleep-timer path, plus an iOS simulator regression pass; these are observations for that snapshot, not a claim about other machines. Still manual-only: physical iPhone lock-screen controls, real speaker sound, wired or Bluetooth media keys, call/route interruptions, a real 15/30/60 minute expiry, and production hosting, R2, DNS and store submission. In-app legal/settings wording was reconciled with the no-host/no-voice/no-microphone launch in the same pass.
 
 ## Documentation
 
-- [Documentation Index](./docs/README.md) — PRD, system architecture, data model, and realtime contracts
-- [MOSS-Live 1.1 Integration](./docs/architecture/moss-live-integration.md) — Voice handshake, tool relay, and 60-minute session rotation
-- [Mobile App](./docs/mobile/README.md) — Flutter architecture, UI/UX specifications, and test baselines
-- [Containerized Development](./docs/development/container-dev.md) — Docker / container workflow and port layout
+- [Documentation index](./docs/README.md)
+- [Product requirements](./docs/product/prd.md) · [Interaction spec](./docs/product/interaction-spec.md) · [Content and policy](./docs/product/content-and-policy.md)
+- [Mobile docs](./docs/mobile/README.md) · [Visual system](./docs/design/midnight-fm-visual-system.md)
+- [Flutter app README](./app/README.md)
+
+## Source map
+
+| Area | Files |
+| :--- | :--- |
+| App launch | `app/lib/src/app/launch_radio_app.dart`, `app/lib/src/features/launch/`, `app/lib/src/core/launch/` |
+| App audio | `app/lib/src/core/launch/timeline_controller.dart`, `app/lib/src/core/launch/just_audio_timeline_port.dart`, `app/lib/src/core/audio/radio_audio_handler.dart` |
+| Web launch | `web/src/launch/LaunchApp.tsx`, `useTimelinePlayer.ts`, `api.ts`, `flags.ts`, `localLibrary.ts`, `mediaSession.ts` |
+| Service launch | `service/src/modules/launch/`, `service/src/migrations/` |
+| Bundled artwork | `app/assets/images/media_art_lamp.jpg`, `media_art_city.jpg`, `media_art_forest.jpg` |

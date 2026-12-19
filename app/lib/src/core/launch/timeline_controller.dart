@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'audioplayers_timeline_port.dart';
+import 'just_audio_timeline_port.dart';
 import 'launch_api.dart';
 import 'launch_bootstrap.dart';
 import 'timeline_math.dart';
@@ -204,7 +204,7 @@ const Object _unset = Object();
 
 /// Audio port provider; tests override this with a deterministic fake.
 final timelineAudioPortProvider = Provider<TimelineAudioPort>((Ref ref) {
-  final AudioPlayersTimelinePort port = AudioPlayersTimelinePort();
+  final JustAudioTimelinePort port = JustAudioTimelinePort();
   ref.onDispose(port.dispose);
   return port;
 });
@@ -314,6 +314,13 @@ class TimelineController extends Notifier<TimelineState> {
       _clock.serverNowMs(monotonicNowMs: _monoNow(), wallNowMs: _wallNow());
   double _effectiveVolume() => (_muted ? 0.0 : _volume) * _sleepFadeFactor;
 
+  /// True while playback is intentionally held paused (manual Pause, external
+  /// audio pause, or sleep expiry). Async work started before that pause must
+  /// re-check this after every await and must not load/start audio or replace
+  /// the paused state.
+  bool get _pauseLatched =>
+      _pausedByUser || _sleepHoldPaused || state.phase == TimelinePhase.paused;
+
   void _cleanup() {
     _disposed = true;
     _started = false;
@@ -391,7 +398,7 @@ class TimelineController extends Notifier<TimelineState> {
       _bindPort();
       await _connectLive();
     } catch (_) {
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       await _enterFallback('The live signal is unavailable.');
     }
   }
@@ -497,6 +504,25 @@ class TimelineController extends Notifier<TimelineState> {
     }
   }
 
+  Future<void> _pausePortQuietly(TimelineAudioPort port) async {
+    try {
+      await port.pause();
+    } catch (_) {
+      // Local paused state is authoritative even if the port is unavailable.
+    }
+  }
+
+  void _enterPlaybackError(String message) {
+    _playingFlag = false;
+    _boundaryTimer?.cancel();
+    _boundaryTimer = null;
+    state = state.copyWith(
+      phase: TimelinePhase.error,
+      statusMessage: null,
+      errorMessage: message,
+    );
+  }
+
   void _updateSleepTimer() {
     final int? deadline = _sleepDeadlineMonoMs;
     if (deadline == null) return;
@@ -571,7 +597,7 @@ class TimelineController extends Notifier<TimelineState> {
     for (int attempt = 0; attempt < maxLiveConnectAttempts; attempt++) {
       try {
         final StationNow now = await _fetchTimedNow();
-        if (_disposed) return;
+        if (_disposed || _pauseLatched) return;
         _pollFailures = 0;
         await _startLiveSegment(
           now,
@@ -579,25 +605,26 @@ class TimelineController extends Notifier<TimelineState> {
         );
         return;
       } on LaunchApiException catch (error) {
-        if (_disposed) return;
+        if (_disposed || _pauseLatched) return;
         if (_isServerGateError(error)) {
           await _handleServerGateError(error);
           return;
         }
       } catch (_) {
-        if (_disposed) return;
+        if (_disposed || _pauseLatched) return;
       }
       if (attempt + 1 < maxLiveConnectAttempts) {
+        if (_disposed || _pauseLatched) return;
         state = state.copyWith(
           phase: TimelinePhase.reconnecting,
           reconnectAttempts: attempt + 1,
           statusMessage: 'Tuning in to the live signal…',
         );
         await Future<void>.delayed(const Duration(milliseconds: 350));
-        if (_disposed) return;
+        if (_disposed || _pauseLatched) return;
       }
     }
-    if (_disposed) return;
+    if (_disposed || _pauseLatched) return;
     await _enterFallback('The live signal is unavailable.');
   }
 
@@ -625,7 +652,7 @@ class TimelineController extends Notifier<TimelineState> {
     } catch (_) {
       // Pausing local audio is best-effort.
     }
-    if (_disposed) return;
+    if (_disposed || _pauseLatched) return;
     _playingFlag = false;
     _pollFailures = 0;
     _boundaryTimer?.cancel();
@@ -644,6 +671,7 @@ class TimelineController extends Notifier<TimelineState> {
     StationNow now, {
     required double offsetSec,
   }) async {
+    if (_disposed || _pauseLatched) return;
     final TimelineAudioPort port = _port!;
     final LaunchBootstrap bootstrap = _bootstrap!;
     final String url = bootstrap.cdnUrlFor(now.track.audioPath).toString();
@@ -651,7 +679,6 @@ class TimelineController extends Notifier<TimelineState> {
 
     _loadingTrack = true;
     _playingFlag = false;
-    _pausedByUser = false;
     _currentTrackId = now.track.id;
     _scheduleVersion = now.scheduleVersion;
     _pendingNow = null;
@@ -687,29 +714,25 @@ class TimelineController extends Notifier<TimelineState> {
     try {
       await port.load(url, volume: _effectiveVolume());
       if (_disposed || _currentTrackId != now.track.id) return;
+      if (_pauseLatched) {
+        await _pausePortQuietly(port);
+        return;
+      }
       if (clamped > 0) {
         await port.seek(Duration(milliseconds: (clamped * 1000).round()));
         if (_disposed || _currentTrackId != now.track.id) return;
+        if (_pauseLatched) {
+          await _pausePortQuietly(port);
+          return;
+        }
       }
       _anchorPositionSec = clamped;
       _anchorMonoMs = _monoNow();
-      if (_sleepHoldPaused) {
-        state = state.copyWith(
-          phase: TimelinePhase.paused,
-          positionSec: clamped,
-          sleepRemainingSec: null,
-        );
-        return;
-      }
+      if (_pauseLatched) return;
       await port.play();
       if (_disposed || _currentTrackId != now.track.id) return;
-      if (_sleepHoldPaused) {
-        await port.pause();
-        state = state.copyWith(
-          phase: TimelinePhase.paused,
-          positionSec: clamped,
-          sleepRemainingSec: null,
-        );
+      if (_pauseLatched) {
+        await _pausePortQuietly(port);
         return;
       }
       _playingFlag = true;
@@ -721,6 +744,13 @@ class TimelineController extends Notifier<TimelineState> {
         statusMessage: null,
       );
       _scheduleBoundaryTimer();
+    } catch (_) {
+      await _pausePortQuietly(port);
+      if (_disposed || _pauseLatched) return;
+      _enterPlaybackError(
+        'Playback is unavailable right now. Check your connection and try again.',
+      );
+      rethrow;
     } finally {
       _loadingTrack = false;
     }
@@ -734,8 +764,7 @@ class TimelineController extends Notifier<TimelineState> {
         _loadingTrack ||
         _api == null ||
         _source != TimelineSource.live ||
-        state.phase == TimelinePhase.paused ||
-        _sleepHoldPaused) {
+        _pauseLatched) {
       return;
     }
     final String? currentId = _currentTrackId;
@@ -745,7 +774,8 @@ class TimelineController extends Notifier<TimelineState> {
       final StationNow now = await _fetchTimedNow();
       if (_disposed ||
           _source != TimelineSource.live ||
-          _currentTrackId != currentId) {
+          _currentTrackId != currentId ||
+          _pauseLatched) {
         return;
       }
       _pollFailures = 0;
@@ -772,7 +802,9 @@ class TimelineController extends Notifier<TimelineState> {
         );
       }
     } on LaunchApiException catch (error) {
-      if (_disposed || _source != TimelineSource.live) return;
+      if (_disposed || _source != TimelineSource.live || _pauseLatched) {
+        return;
+      }
       if (_isServerGateError(error)) {
         await _handleServerGateError(error);
         return;
@@ -784,7 +816,9 @@ class TimelineController extends Notifier<TimelineState> {
         _schedulePollRetry();
       }
     } catch (_) {
-      if (_disposed || _source != TimelineSource.live) return;
+      if (_disposed || _source != TimelineSource.live || _pauseLatched) {
+        return;
+      }
       _pollFailures++;
       if (_pollFailures >= maxPollFailures) {
         await _enterFallback('The live timeline is unreachable.');
@@ -811,7 +845,7 @@ class TimelineController extends Notifier<TimelineState> {
 
   void _onPollTimer() {
     if (_disposed) return;
-    if (_sleepHoldPaused || state.phase == TimelinePhase.paused) return;
+    if (_pauseLatched) return;
     if (_source == TimelineSource.fallback) {
       _attemptLiveRecovery();
       return;
@@ -884,6 +918,7 @@ class TimelineController extends Notifier<TimelineState> {
   Future<void> _handleBoundary({required bool fromCompletion}) async {
     if (_boundaryInFlight ||
         _disposed ||
+        _pauseLatched ||
         _port == null ||
         _currentTrackId == null) {
       return;
@@ -933,7 +968,7 @@ class TimelineController extends Notifier<TimelineState> {
       for (int attempt = 0; attempt < 3; attempt++) {
         try {
           final StationNow now = await _fetchTimedNow();
-          if (_disposed) return;
+          if (_disposed || _pauseLatched) return;
           if (now.track.id != finishedTrackId) {
             await _startLiveSegment(
               now,
@@ -946,15 +981,15 @@ class TimelineController extends Notifier<TimelineState> {
         }
         if (attempt < 2) {
           await Future<void>.delayed(const Duration(milliseconds: 350));
-          if (_disposed) return;
+          if (_disposed || _pauseLatched) return;
         }
       }
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       await _enterFallback(
         'Could not load the next track from the live signal.',
       );
     } catch (_) {
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       await _recoverLivePlayback();
     } finally {
       _boundaryInFlight = false;
@@ -966,7 +1001,7 @@ class TimelineController extends Notifier<TimelineState> {
   // -------------------------------------------------------------------------
 
   Future<void> _enterFallback(String reason) async {
-    if (_disposed) return;
+    if (_disposed || _pauseLatched) return;
     _source = TimelineSource.fallback;
     _pendingNow = null;
     _playingFlag = false;
@@ -980,7 +1015,7 @@ class TimelineController extends Notifier<TimelineState> {
       pendingScheduleVersion: null,
     );
     final FallbackManifest? manifest = await _loadFallbackManifest();
-    if (_disposed) return;
+    if (_disposed || _pauseLatched) return;
     if (manifest == null) {
       state = state.copyWith(
         phase: TimelinePhase.error,
@@ -992,7 +1027,14 @@ class TimelineController extends Notifier<TimelineState> {
       return;
     }
     _fallbackManifestMemory = manifest;
-    await _startFallbackFromClock(reason: reason);
+    try {
+      await _startFallbackFromClock(reason: reason);
+    } catch (_) {
+      if (_disposed || _pauseLatched) return;
+      _enterPlaybackError(
+        'Playback is unavailable right now. Check your connection and try again.',
+      );
+    }
   }
 
   Future<FallbackManifest?> _loadFallbackManifest() async {
@@ -1043,6 +1085,7 @@ class TimelineController extends Notifier<TimelineState> {
   }
 
   Future<void> _startFallbackFromClock({String? reason}) async {
+    if (_disposed || _pauseLatched) return;
     final FallbackManifest? manifest = _fallbackManifestMemory;
     if (manifest == null) return;
     FallbackCursor? cursor = manifest.cursorAt(_serverNowMs());
@@ -1064,7 +1107,7 @@ class TimelineController extends Notifier<TimelineState> {
       await Future<void>.delayed(
         Duration(milliseconds: cursor.gapRemainingMs + 20),
       );
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       cursor = manifest.cursorAt(_serverNowMs());
       if (cursor == null) return;
     }
@@ -1076,6 +1119,7 @@ class TimelineController extends Notifier<TimelineState> {
     FallbackCursor cursor, {
     String? reason,
   }) async {
+    if (_disposed || _pauseLatched) return;
     final TimelineAudioPort port = _port!;
     final LaunchBootstrap bootstrap = _bootstrap!;
     final String url = bootstrap.cdnUrlFor(cursor.track.audioPath).toString();
@@ -1086,7 +1130,6 @@ class TimelineController extends Notifier<TimelineState> {
 
     _loadingTrack = true;
     _playingFlag = false;
-    _pausedByUser = false;
     _source = TimelineSource.fallback;
     _currentTrackId = cursor.track.id;
     _scheduleVersion = manifest.scheduleVersion;
@@ -1121,29 +1164,25 @@ class TimelineController extends Notifier<TimelineState> {
     try {
       await port.load(url, volume: _effectiveVolume());
       if (_disposed || _source != TimelineSource.fallback) return;
+      if (_pauseLatched) {
+        await _pausePortQuietly(port);
+        return;
+      }
       if (offset > 0) {
         await port.seek(Duration(milliseconds: (offset * 1000).round()));
         if (_disposed || _source != TimelineSource.fallback) return;
+        if (_pauseLatched) {
+          await _pausePortQuietly(port);
+          return;
+        }
       }
       _anchorPositionSec = offset;
       _anchorMonoMs = _monoNow();
-      if (_sleepHoldPaused) {
-        state = state.copyWith(
-          phase: TimelinePhase.paused,
-          positionSec: offset,
-          sleepRemainingSec: null,
-        );
-        return;
-      }
+      if (_pauseLatched) return;
       await port.play();
       if (_disposed || _source != TimelineSource.fallback) return;
-      if (_sleepHoldPaused) {
-        await port.pause();
-        state = state.copyWith(
-          phase: TimelinePhase.paused,
-          positionSec: offset,
-          sleepRemainingSec: null,
-        );
+      if (_pauseLatched) {
+        await _pausePortQuietly(port);
         return;
       }
       _playingFlag = true;
@@ -1155,12 +1194,20 @@ class TimelineController extends Notifier<TimelineState> {
         statusMessage: 'Live signal unavailable — playing the backup playlist.',
       );
       _scheduleBoundaryTimer();
+    } catch (_) {
+      await _pausePortQuietly(port);
+      if (_disposed || _pauseLatched) return;
+      _enterPlaybackError(
+        'Playback is unavailable right now. Check your connection and try again.',
+      );
+      rethrow;
     } finally {
       _loadingTrack = false;
     }
   }
 
   Future<void> _advanceFallback() async {
+    if (_disposed || _pauseLatched) return;
     final FallbackManifest? manifest = _fallbackManifestMemory;
     if (manifest == null) {
       await _enterFallback('Refreshing the backup playlist.');
@@ -1180,7 +1227,7 @@ class TimelineController extends Notifier<TimelineState> {
       await Future<void>.delayed(
         Duration(milliseconds: cursor.gapRemainingMs + 20),
       );
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       cursor = manifest.cursorAt(_serverNowMs());
       if (cursor == null) return;
     }
@@ -1188,15 +1235,21 @@ class TimelineController extends Notifier<TimelineState> {
   }
 
   Future<void> _attemptLiveRecovery() async {
-    if (_disposed || _recoveringLive || _api == null || _loadingTrack) return;
+    if (_disposed ||
+        _pauseLatched ||
+        _recoveringLive ||
+        _api == null ||
+        _loadingTrack) {
+      return;
+    }
     _recoveringLive = true;
     try {
       final StationNow now = await _fetchTimedNow();
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       _pollFailures = 0;
       await _startLiveSegment(now, offsetSec: _liveOffsetFor(now, _monoNow()));
     } on LaunchApiException catch (error) {
-      if (!_disposed && _isServerGateError(error)) {
+      if (!_disposed && !_pauseLatched && _isServerGateError(error)) {
         // Keep playing the backup playlist, but let the shell revalidate
         // flags so a maintenance gate or flag change can surface.
         state = state.copyWith(
@@ -1219,7 +1272,8 @@ class TimelineController extends Notifier<TimelineState> {
         _loadingTrack ||
         _recoveringLive ||
         _recoveringFallback ||
-        state.phase == TimelinePhase.error) {
+        _pauseLatched ||
+        !(state.isPlaying || state.isBusy)) {
       return;
     }
     if (_source == TimelineSource.live) {
@@ -1230,7 +1284,7 @@ class TimelineController extends Notifier<TimelineState> {
   }
 
   Future<void> _recoverLivePlayback() async {
-    if (_disposed || _recoveringLive || _api == null) return;
+    if (_disposed || _pauseLatched || _recoveringLive || _api == null) return;
     _recoveringLive = true;
     _playingFlag = false;
     _lastPortMoveMonoMs = _monoNow();
@@ -1242,15 +1296,15 @@ class TimelineController extends Notifier<TimelineState> {
     );
     try {
       for (int attempt = 0; attempt < maxLiveConnectAttempts; attempt++) {
-        if (_disposed) return;
+        if (_disposed || _pauseLatched) return;
         if (attempt > 0) {
           state = state.copyWith(reconnectAttempts: attempt + 1);
           await Future<void>.delayed(const Duration(milliseconds: 500));
-          if (_disposed) return;
+          if (_disposed || _pauseLatched) return;
         }
         try {
           final StationNow now = await _fetchTimedNow();
-          if (_disposed) return;
+          if (_disposed || _pauseLatched) return;
           _pollFailures = 0;
           await _startLiveSegment(
             now,
@@ -1258,6 +1312,7 @@ class TimelineController extends Notifier<TimelineState> {
           );
           return;
         } on LaunchApiException catch (error) {
+          if (_disposed || _pauseLatched) return;
           if (_isServerGateError(error)) {
             await _handleServerGateError(error);
             return;
@@ -1267,7 +1322,7 @@ class TimelineController extends Notifier<TimelineState> {
           // Try again, then fall back.
         }
       }
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       await _enterFallback('The live stream could not be recovered.');
     } finally {
       _recoveringLive = false;
@@ -1275,7 +1330,7 @@ class TimelineController extends Notifier<TimelineState> {
   }
 
   Future<void> _recoverFallbackPlayback() async {
-    if (_disposed || _recoveringFallback) return;
+    if (_disposed || _pauseLatched || _recoveringFallback) return;
     _recoveringFallback = true;
     _playingFlag = false;
     _lastPortMoveMonoMs = _monoNow();
@@ -1285,7 +1340,7 @@ class TimelineController extends Notifier<TimelineState> {
     );
     try {
       final FallbackManifest? manifest = await _loadFallbackManifest();
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       if (manifest == null) {
         state = state.copyWith(
           phase: TimelinePhase.error,
@@ -1299,7 +1354,7 @@ class TimelineController extends Notifier<TimelineState> {
       _fallbackManifestMemory = manifest;
       await _startFallbackFromClock();
     } catch (_) {
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       state = state.copyWith(
         phase: TimelinePhase.error,
         source: TimelineSource.fallback,
@@ -1404,7 +1459,8 @@ class TimelineController extends Notifier<TimelineState> {
   }
 
   Future<void> pause() async {
-    if (!state.isPlaying || _port == null) return;
+    final bool active = state.isPlaying || (state.isBusy && state.hasTrack);
+    if (!active || _port == null) return;
     _pausedByUser = true;
     final double position = _currentPositionSec();
     _anchorPositionSec = position;
@@ -1436,22 +1492,22 @@ class TimelineController extends Notifier<TimelineState> {
       );
       try {
         final StationNow now = await _fetchTimedNow();
-        if (_disposed) return;
+        if (_disposed || _pauseLatched) return;
         await _startLiveSegment(
           now,
           offsetSec: _liveOffsetFor(now, _monoNow()),
         );
         return;
       } on LaunchApiException catch (error) {
-        if (_disposed) return;
+        if (_disposed || _pauseLatched) return;
         if (_isServerGateError(error)) {
           await _handleServerGateError(error);
           return;
         }
       } catch (_) {
-        if (_disposed) return;
+        if (_disposed || _pauseLatched) return;
       }
-      if (_disposed) return;
+      if (_disposed || _pauseLatched) return;
       _playingFlag = false;
       state = state.copyWith(
         phase: TimelinePhase.error,
@@ -1464,7 +1520,26 @@ class TimelineController extends Notifier<TimelineState> {
 
     // Fallback playlist: rejoin its clock timeline at the current point too.
     if (_source == TimelineSource.fallback) {
-      await _startFallbackFromClock();
+      state = state.copyWith(
+        phase: TimelinePhase.buffering,
+        statusMessage: null,
+        errorMessage: null,
+      );
+      try {
+        await _startFallbackFromClock();
+        if (!_disposed &&
+            !_pauseLatched &&
+            state.phase == TimelinePhase.buffering) {
+          _enterPlaybackError(
+            "Couldn't rejoin the backup playlist. Check your connection and try again.",
+          );
+        }
+      } catch (_) {
+        if (_disposed || _pauseLatched) return;
+        _enterPlaybackError(
+          "Couldn't rejoin the backup playlist. Check your connection and try again.",
+        );
+      }
       return;
     }
 
@@ -1500,7 +1575,7 @@ class TimelineController extends Notifier<TimelineState> {
 
   /// Called when the app leaves the foreground (background / lock screen).
   ///
-  /// iOS can stop delivering audioplayers position ticks while AVPlayer keeps
+  /// iOS can stop delivering player position ticks while AVPlayer keeps
   /// playing in the background. Suspending the position-silence watchdog here
   /// prevents a false reconnect every [stallTimeout]; real player errors,
   /// completion events and the boundary timer remain active.
@@ -1518,7 +1593,7 @@ class TimelineController extends Notifier<TimelineState> {
     if (!_started || _api == null) return;
     // A listener pause (or a sleep-timer pause) must survive an app resume:
     // only an explicit play gesture fetches a fresh now and rejoins live.
-    if (state.phase == TimelinePhase.paused || _sleepHoldPaused) return;
+    if (_pauseLatched) return;
     if (state.phase == TimelinePhase.error) {
       await retry();
       return;

@@ -63,12 +63,12 @@ LaunchLegalContent launchLegalContent(
             'To prevent abuse, daily counts for song ideas and reports use a one-way keyed hash derived from your IP address. We do not use the raw IP address as the limit key. Server logs and counters are kept only as long as needed to operate the station, prevent abuse and meet legal obligations.',
           ),
           const LaunchLegalSection(
-            'Voice features',
-            'Voice call-in and microphone conversations are not part of this version of the app. The app declares the microphone permission only for a possible future optional host conversation, which would ask for your consent first. We do not record, send or keep microphone audio unless such a feature is enabled and you choose to use it.',
+            'Voice call-in and your microphone',
+            'Voice call-in and microphone recording are not offered in this version of the app. The app does not request access to your microphone and does not record, send or keep microphone audio.',
           ),
           const LaunchLegalSection(
             'AI-generated content',
-            'All music, captions and host voices on Midnight FM are made with artificial intelligence. We identify AI-generated content in the app. AI can be inaccurate, incomplete or surprising. It is for entertainment and is not professional advice.',
+            'All music and captions on Midnight FM are made with artificial intelligence. There are no human hosts or human voices. We identify AI-generated content in the app. AI can be inaccurate, incomplete or surprising. It is for entertainment and is not professional advice.',
           ),
           const LaunchLegalSection(
             'Sharing and service providers',
@@ -93,11 +93,11 @@ LaunchLegalContent launchLegalContent(
           ),
           const LaunchLegalSection(
             'The service',
-            'Midnight FM is a radio station. Music, captions and host voices are made with AI. We play songs from the station songbook and may offer song ideas, reporting and other features. Features can change, be limited by daily limits, or pause for maintenance. No account is needed to listen. The station is a live broadcast: the progress display is read-only, you cannot seek or skip ahead, and pressing play after a pause rejoins the live station at its current point.',
+            'Midnight FM is a radio station. Music and captions are made with AI. There are no human hosts or human voices. We play songs from the station songbook and may offer song ideas, reporting and other features. Features can change, be limited by daily limits, or pause for maintenance. No account is needed to listen. The station is a live broadcast: the progress display is read-only, you cannot seek or skip ahead, and pressing play after a pause rejoins the live station at its current point.',
           ),
           const LaunchLegalSection(
             'AI-generated content and licence to listen',
-            'All music, captions and host voices are made with AI. We grant you a limited, personal, non-exclusive, non-transferable, revocable licence to listen to the station for personal, non-commercial use. You may not download, copy, redistribute, resell or publicly perform the audio or station content except as expressly permitted by law.',
+            'All music and captions are made with AI. There are no human hosts or human voices. We grant you a limited, personal, non-exclusive, non-transferable, revocable licence to listen to the station for personal, non-commercial use. You may not download, copy, redistribute, resell or publicly perform the audio or station content except as expressly permitted by law.',
           ),
           const LaunchLegalSection(
             'Your requests',

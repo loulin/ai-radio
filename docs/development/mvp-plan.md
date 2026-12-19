@@ -1,5 +1,7 @@
 # AI Radio MVP 开发与验收计划
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 本文档定义 AI Radio 的目录规划、分阶段开发里程碑（M1–M4）与各阶段运行态验收标准。
 
 ## 1. 目录结构规划

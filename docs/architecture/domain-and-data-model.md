@@ -1,5 +1,7 @@
 # 领域模型、状态机与数据设计
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 本文档定义 AI Radio 的领域状态机、公平队列与 ETA 校准模型、缓存与存储淘汰策略以及 PostgreSQL 持久化模型。控制面采用 NestJS + PostgreSQL + MikroORM。
 
 ## 1. 状态机设计

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White, transparent-background notification silhouette derived from
+     assets/icon/midnight_fm_icon_foreground.svg. Android uses the alpha
+     channel for the status-bar / media-card icon and tints it itself, so a
+     full-colour launcher icon here collapses to a solid dot. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="1.28"
+        android:scaleY="1.28">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M 524.56 230.68 A 281.60 281.60 0 1 0 793.32 499.44 A 228.10 228.10 0 1 1 524.56 230.68 Z" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M 591.97 265.88 A 258.79 258.79 0 0 1 758.12 432.03"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="45.62" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M 573.18 360.56 A 163.33 163.33 0 0 1 663.44 450.82"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeWidth="45.62" />
+    </group>
+</vector>

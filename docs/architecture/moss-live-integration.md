@@ -1,5 +1,7 @@
 # MOSS-Live 1.1 接入与实时协议规范
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 本文档定义 `media-worker` 中 `MOSSLiveProviderAdapter` 对接 **MOSS-Live 1.1** 实时音视频对话接口的协议细节、音色配置、音频帧格式、工具调用与 24 小时会话保活策略。
 
 ## 1. 连接与配额约束

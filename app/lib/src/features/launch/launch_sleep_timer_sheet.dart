@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -30,7 +31,8 @@ Future<void> showLaunchSleepTimerSheet(BuildContext context) {
   );
 }
 
-/// 15 / 30 / 60 minute sleep timer with a live countdown and cancel.
+/// 15 / 30 / 60 minute sleep timer with a live countdown and cancel, plus a
+/// debug-only 45-second option for acceptance tests.
 class LaunchSleepTimerSheet extends ConsumerWidget {
   const LaunchSleepTimerSheet({super.key});
 
@@ -150,6 +152,15 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
                   palette: palette,
                   onTap: () => unawaited(
                     controller.setSleepTimer(Duration(minutes: minutes)),
+                  ),
+                ),
+              if (kDebugMode)
+                _SleepOptionRow(
+                  key: LaunchKeys.sleepTimerDebug45Seconds,
+                  label: '45 seconds (debug)',
+                  palette: palette,
+                  onTap: () => unawaited(
+                    controller.setSleepTimer(const Duration(seconds: 45)),
                   ),
                 ),
             ],

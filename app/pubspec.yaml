@@ -39,13 +39,14 @@ dependencies:
   web_socket_channel: ^3.0.3
   shared_preferences: ^2.5.6
   audio_session: ^0.2.4
-  audioplayers: ^6.8.1
   flutter_secure_storage: ^10.3.4
   record: ^7.2.0
   flutter_pcm_sound: ^3.3.3
   audio_service: ^0.18.19
   share_plus: ^13.3.1
   url_launcher: ^6.3.3
+  just_audio: ^0.10.6
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

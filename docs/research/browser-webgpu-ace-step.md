@@ -1,5 +1,7 @@
 # 浏览器 WebGPU 生成 ACE-Step 1.5：与 AI Radio 的结合调研
 
+> **Historical research (pre-lean-launch, not current product).** This document predates the lean launch and does not describe the current product. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 - **日期**：2026-12-18
 - **性质**：调研与接入建议（未进入实现）
 - **对象**：Hugging Face Diffusers.js / Songpress Studio 与 AI Radio 的生成链路
@@ -8,14 +10,14 @@
 
 1. **Songpress Studio 和 AI Radio 当前用的不是同一个模型。** Songpress 使用
    `ACE-Music/acestep-v15-xl-turbo-diffusers`（ACE-Step 1.5 XL Turbo），通过
-   `@huggingface/diffusers`（Diffusers.js）在浏览器 WebGPU 上运行；本机 ACE Music
+   `@huggingface/diffusers`（Diffusers.js）在浏览器 WebGPU 上运行；开发机上的 ACE Music
    服务当前启用的是 **ACE Music V1 Flash**（`/api/info` 显示 `flash_precision: 4-bit`、
    `lm_backend: mlx`，`/api/models/installed` 显示 `flash: true`、`step15: []`）。
    要使用 1.5 XL Turbo，可以在 ACE Music 服务内安装并切换模型，这和是否放进浏览器是两件事。
 2. **浏览器生成不能替代 24 小时公共电台的服务端生成。** 自动补歌（autofill）没有浏览器页
    可依赖，公共电台的一首歌只生成一次即可服务所有听众，移动端没有 WebGPU，听众关掉页面
    就得重来。服务端必须保留默认生成与兜底能力。
-3. **可作为一条可选的「本机生成通道」接入。** 仅 Web 端、仅点歌者本人、明确同意后启用：
+3. **可作为一条可选的「浏览器本地生成通道」接入。** 仅 Web 端、仅点歌者本人、明确同意后启用：
    浏览器通过能力探测后，为自己的 `SongRequest` 租用任务、在本地生成，把音频回传服务端；
    服务端照旧校验、转码、写入 `Track` 并进入现有播放/曲库链路。失败、超时、标签页关闭
    都回到现有 ACE Music Worker 重跑。状态、队列、ETA、混音、播放都不需要改语义。
@@ -49,13 +51,13 @@
 - `media-worker` 的 `ACEMusicWorkerLoop` 通过内部接口 `lease-next` 领取任务；租约 60 秒，
   10 秒心跳续租；失败可重试（`max_attempts`）。`RadioDirector` 以租约和 `attempt_count` 作为
   排队事实源；ETA 按 worker 实测吞吐校准。
-- Worker 单次流程：`TrackCopyGenerator` 生成标题/可选歌词 → `HttpACEMusicBackend` 调本机
+- Worker 单次流程：`TrackCopyGenerator` 生成标题/可选歌词 → `HttpACEMusicBackend` 调同机运行的
   ACE Music HTTP 服务（`/api/sessions` → 轮询 events → 下载 flac）→ ffmpeg 转 Opus 128k →
   写入本地音频存储 → `completeSongRequest` 创建 `Track`。
 - 播放（公共电台与私人房间）、mixer、WebSocket 快照、Flutter App 都只依赖 `SongRequest` /
   `Track` 与控制面 API，不依赖推理在哪台设备上完成。
 
-本地现状（2026-12-18 读取本机 ACE Music 服务）：当前模型为 ACE Music V1 Flash（4-bit、MLX），
+本地现状（2026-12-18 读取开发机上的 ACE Music 服务）：当前模型为 ACE Music V1 Flash（4-bit、MLX），
 `step15` 未安装。历史验收里，20–30 秒歌曲约 9–12 秒完成；这与官方 60 秒 ACE-Step 1.5 的
 「<15 秒」不是同一模型、时长与测试条件，不能直接对比。
 
@@ -71,7 +73,7 @@
 | 音频要转码、验证、入库，元数据要记进 `Track` | 浏览器上传的是不可信输入：要限大小、ffprobe 校验、服务端转码，不能信客户端上报 |
 | 不只 Chrome：WebUI、移动端、Safari 等都要可用 | WebGPU/显存/存储配额/浏览器版本差异大；能力差异不能成为主流程前置 |
 
-## 5. 推荐的接入方式：可选的「本机生成通道」
+## 5. 推荐的接入方式：可选的「浏览器本地生成通道」
 
 ### 5.1 原则
 
@@ -90,7 +92,7 @@ sequenceDiagram
   participant MW as media-worker / ACE
   UI->>CP: 提交 SongRequest（execution_preference=browser）
   CP->>MW: copy 生成（标题、可选歌词）保持服务端
-  CP-->>UI: 请求排队，等待本机领取
+  CP-->>UI: 请求排队，等待浏览器领取
   UI->>CP: claim（x-client-session-id）原子获取租约
   Note over UI: WebGPU + checkAvailability 通过<br/>用户已同意下载 / 加载模型
   UI->>UI: AceStepPipeline ... 8 steps → RawAudio.toBlob()
@@ -139,7 +141,7 @@ sequenceDiagram
 - 不支持 WebGPU：入口置灰并说明「将使用电台 GPU 生成」，不要隐藏点歌功能。
 - 存储不足 / 私密窗口 / 配额失败：给出原因并自动走服务端。
 - 显存不足（device lost / out of memory）：提示可勾选 CPU offload 重试，或直接「交回电台生成」。
-- 下载模型和生成都允许取消；切到别的任务前提示「使用本机生成时请保持此页打开」。
+- 下载模型和生成都允许取消；切到别的任务前提示「使用浏览器本地生成时请保持此页打开」。
 - 默认走服务端。用户主动勾选后才可能发起 10.8 GB 下载，不在加载页面时预下载。
 
 ## 6. 什么样的「简化」是可以做的
@@ -148,7 +150,7 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | 24h 公共电台继续无人值守运行 | 保留服务端 ACE Worker + autofill | 必须保留 |
 | 降低公共电台的 GPU 负载 | 浏览器通道分流 Web 用户的点歌 | 可试点；仍要服务端兜底，省不了整台主机 |
-| 缩短等待 / 提升体验 | 本机生成 + 进度反馈 | 值得实测；当前服务端 20–30s 歌曲约 9–12s，不一定更快 |
+| 缩短等待 / 提升体验 | 浏览器本地生成 + 进度反馈 | 值得实测；当前服务端 20–30s 歌曲约 9–12s，不一定更快 |
 | 部署更简单 | 独立单用户本地 Studio：只有浏览器 + 静态站点，Diffusers.js 生成，下载 WAV | 成立，但这不再是 24h 共享电台，近似 Songpress Studio |
 | 「完全不要 GPU 主机」 | 把现有 24h 电台全部改成浏览器生成 | 不成立：autofill、移动端、关闭页面都会破坏产品语义 |
 
@@ -156,7 +158,7 @@ sequenceDiagram
 
 1. **基准**：同一张卡、同一提示词、同一时长（60 秒），测首次下载（10.8 GB）、冷加载（含
    shader 编译）、热调用的时间；记录 `checkAvailability` 结果、失败原因与 `progress_callback`。
-   至少覆盖：本机 Apple Silicon Chrome、Windows NVIDIA Chrome/Edge、集成显卡、Safari / Firefox；
+   至少覆盖：Apple Silicon Mac 上的 Chrome、Windows NVIDIA Chrome/Edge、集成显卡、Safari / Firefox；
    另测一个低内存设备与手机（用于确认「直接回退服务端」）。
 2. **内存与存储**：默认 `webgpu` 与 `device_map:"cpu"` + offload 两种；OOM 后是否能恢复；
    IndexedDB 配额、清理、缓存被驱逐后重载；私密窗口。

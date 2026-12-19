@@ -1,7 +1,29 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:audio_service/audio_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../launch/timeline_controller.dart';
+
+const List<String> _mediaArtNames = <String>[
+  'media_art_lamp',
+  'media_art_city',
+  'media_art_forest',
+];
+
+/// Selects one of the curated Midnight FM square atmosphere artworks
+/// deterministically for a given track so each song gets a stable cover.
+String selectMediaArtName(String trackId) {
+  int hash = 0;
+  for (final int unit in trackId.codeUnits) {
+    hash = (hash * 31 + unit) & 0x7fffffff;
+  }
+  return _mediaArtNames[hash % _mediaArtNames.length];
+}
 
 /// Custom audio_service handler around the existing [TimelineController].
 ///
@@ -11,9 +33,17 @@ import '../launch/timeline_controller.dart';
 /// deliberately no seek or skip control: the progress display is read-only and
 /// every play rejoins the live point from a fresh `/v1/station/now`.
 class RadioAudioHandler extends BaseAudioHandler {
-  RadioAudioHandler({required this.container});
+  RadioAudioHandler({
+    required this.container,
+    Future<Directory> Function()? temporaryDirectoryProvider,
+    Future<ByteData> Function(String key)? assetLoader,
+  }) : _temporaryDirectoryProvider =
+           temporaryDirectoryProvider ?? getTemporaryDirectory,
+       _assetLoader = assetLoader ?? rootBundle.load;
 
   final ProviderContainer container;
+  final Future<Directory> Function() _temporaryDirectoryProvider;
+  final Future<ByteData> Function(String key) _assetLoader;
 
   TimelineController get _controller =>
       container.read(timelineControllerProvider.notifier);
@@ -23,6 +53,8 @@ class RadioAudioHandler extends BaseAudioHandler {
   bool? _lastPlaying;
   AudioProcessingState? _lastProcessing;
   String? _lastError;
+  final Map<String, Uri> _cachedFileArtUris = <String, Uri>{};
+  final Set<String> _loadingArtNames = <String>{};
 
   @override
   Future<void> play() async {
@@ -65,6 +97,42 @@ class RadioAudioHandler extends BaseAudioHandler {
   @override
   Future<void> skipToPrevious() async {}
 
+  Uri? _resolveImmediateArtUri(String artName) => _cachedFileArtUris[artName];
+
+  Future<void> _ensureFileArtUri(String artName, String mediaKey) async {
+    if (kIsWeb ||
+        _cachedFileArtUris.containsKey(artName) ||
+        !_loadingArtNames.add(artName)) {
+      return;
+    }
+    try {
+      final Directory directory = await _temporaryDirectoryProvider();
+      final ByteData data = await _assetLoader('assets/images/$artName.jpg');
+      final File outFile = File('${directory.path}/midnight_fm_$artName.jpg');
+      if (!await outFile.exists() ||
+          await outFile.length() != data.lengthInBytes) {
+        await outFile.writeAsBytes(
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          flush: true,
+        );
+      }
+      final Uri uri = outFile.uri;
+      _cachedFileArtUris[artName] = uri;
+      final MediaItem? current = mediaItem.value;
+      if (_lastMediaKey == mediaKey &&
+          current != null &&
+          current.artUri != uri) {
+        mediaItem.add(current.copyWith(artUri: uri));
+      }
+    } catch (error) {
+      // Headless/unit test environments without bundled assets safely skip
+      // file caching. Surface real packaging/path failures for device QA.
+      debugPrint('Midnight FM artwork unavailable ($artName): $error');
+    } finally {
+      _loadingArtNames.remove(artName);
+    }
+  }
+
   /// Pushes controller state to the system media surface. Called by
   /// [attachRadioAudioHandler] on every timeline state change.
   void updateFromTimeline(TimelineState state) {
@@ -78,22 +146,30 @@ class RadioAudioHandler extends BaseAudioHandler {
     ].join('|');
     if (mediaKey != _lastMediaKey) {
       _lastMediaKey = mediaKey;
-      if (state.trackId == null || state.title.isEmpty) {
-        mediaItem.add(null);
+      if (!state.hasTrack) {
+        // Clear metadata left by a previous track, but do not publish a
+        // needless null event during cold start before any track is known.
+        if (mediaItem.value != null) {
+          mediaItem.add(null);
+        }
       } else {
+        final String artName = selectMediaArtName(state.trackId!);
+        final Uri? artUri = _resolveImmediateArtUri(artName);
+        final String subtitle = state.isFallback
+            ? 'Midnight FM · Backup'
+            : 'Midnight FM · On Air';
         mediaItem.add(
           MediaItem(
             id: state.trackId!,
             album: 'Midnight FM',
             title: state.title,
-            artist: 'Midnight FM',
+            artist: subtitle,
+            artUri: artUri,
             duration: Duration(
               milliseconds: (state.durationSec * 1000).round(),
             ),
             displayTitle: state.title,
-            displaySubtitle: state.isFallback
-                ? 'Backup playlist'
-                : 'Live radio',
+            displaySubtitle: subtitle,
             displayDescription: state.caption,
             isLive: true,
             extras: <String, dynamic>{
@@ -102,6 +178,9 @@ class RadioAudioHandler extends BaseAudioHandler {
             },
           ),
         );
+        if (artUri == null) {
+          unawaited(_ensureFileArtUri(artName, mediaKey));
+        }
       }
     }
 
@@ -112,7 +191,10 @@ class RadioAudioHandler extends BaseAudioHandler {
     // then denies re-entering the foreground service from the background
     // (ForegroundServiceStartNotAllowedException). Only paused / idle / error
     // mean "not playing"; controls keep showing Pause while buffering.
-    final bool playing = state.isPlaying || state.isBusy;
+    // Busy only carries intent once a real track exists: a cold start still
+    // loading its first snapshot has nothing to play yet and must not report
+    // playing=true (or show Pause) to the system.
+    final bool playing = state.isPlaying || (state.isBusy && state.hasTrack);
     final AudioProcessingState processing = state.isError
         ? AudioProcessingState.error
         : state.isBusy

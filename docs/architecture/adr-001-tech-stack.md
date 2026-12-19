@@ -1,5 +1,7 @@
 # ADR-001：后端采用 NestJS 控制面 + Python 媒体与 ACE Worker 双服务架构
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 - **状态**：已采纳
 - **日期**：2026-12-15
 - **适用范围**：本仓库

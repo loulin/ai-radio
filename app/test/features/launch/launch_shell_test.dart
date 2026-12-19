@@ -278,7 +278,7 @@ void main() {
         final Finder sheet = find.byKey(LaunchKeys.settingsSheet);
         expect(
           textOf(tester, LaunchKeys.settingsAiDisclosure),
-          'Every song and voice you hear is created with AI. It may surprise you or be inaccurate — enjoy it as entertainment.',
+          'Every song you hear is created with artificial intelligence. It may surprise you or be inaccurate — enjoy it as entertainment.',
         );
         expect(
           textOf(tester, LaunchKeys.settingsSupportEmail),
@@ -318,6 +318,8 @@ void main() {
         await pumpUntilFound(tester, find.byKey(LaunchKeys.legalPageTitle));
         expect(textOf(tester, LaunchKeys.legalPageTitle), 'Privacy Policy');
         expect(find.textContaining('AI-generated content'), findsWidgets);
+        expect(find.textContaining('does not request access to your microphone'), findsWidgets);
+        expect(find.textContaining('host voices'), findsNothing);
         await pumpFor(tester, const Duration(milliseconds: 300));
         await tapKey(tester, LaunchKeys.legalBackButton);
         await pumpUntilFound(tester, find.byKey(LaunchKeys.settingsButton));

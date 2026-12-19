@@ -1,11 +1,11 @@
 {
   "name": "Midnight FM — The Quiet Frequency",
   "short_name": "Midnight FM",
-  "description": "A 24-hour conversational AI late-night radio station.",
+  "description": "An AI-generated late-night radio station. One song after another, tuned only by the clock. 18+.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#111B18",
-  "theme_color": "#111B18",
+  "background_color": "#0b1511",
+  "theme_color": "#0b1511",
   "icons": [
     {
       "src": "/icon-192.png",

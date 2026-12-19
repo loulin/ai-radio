@@ -1,5 +1,7 @@
 # 实时通信与工具接口契约
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 本文档定义 AI Radio 的四类接口边界：Web REST API、WebSocket 房间状态事件、Live Agent Tool 契约，以及 NestJS 控制面 ↔ Python 媒体/ACE Worker 内部契约。
 
 所有匿名 Web 请求均在请求头携带前端本地生成的 `X-Client-Session-Id`（UUID v4），用于限流、单并发点歌保护与连麦锁归属，不引入用户鉴权体系。错误响应统一采用 RFC 9457 `application/problem+json` 格式。
@@ -93,7 +95,7 @@
 
 ## 4. 控制面 ↔ Python 媒体/ACE Worker 内部契约 (`/internal/v1`)
 
-内部接口通过预共享密钥头 `X-Internal-Token` 鉴权，仅监听内网/本机回环地址。
+内部接口通过预共享密钥头 `X-Internal-Token` 鉴权，仅监听内网或本地回环地址。
 
 ### 4.1 媒体面 → 控制面（NestJS 提供）
 

@@ -1,5 +1,7 @@
 # AI Radio 端到端验收测试方案
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 本文档描述 `scripts/acceptance.py` 的用途、运行方式、用例预期、超时语义与已知限制。脚本是仓库内的独立验收入口，只通过 HTTP 与 WebSocket 访问运行中的服务，不修改控制面、媒体面、Web 或基础设施代码，也不负责启动、停止或迁移服务。
 
 ## 1. 目标与范围
@@ -97,7 +99,7 @@ ACE_BACKEND=mock CONTROL_PLANE_PORT=13300 \
   .venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 3310
 ```
 
-容器内的控制面与 Web 通过 `host.docker.internal:3310` 访问宿主机媒体面，因此容器模式下媒体面需要绑定 `0.0.0.0`（或容器可达的宿主机地址），不能只绑定 `127.0.0.1`。仅在本机开发网络中使用该绑定，并按需通过防火墙或 Docker 网络限制来源。
+容器内的控制面与 Web 通过 `host.docker.internal:3310` 访问宿主机媒体面，因此容器模式下媒体面需要绑定 `0.0.0.0`（或容器可达的宿主机地址），不能只绑定 `127.0.0.1`。仅在开发者本地开发网络中使用该绑定，并按需通过防火墙或 Docker 网络限制来源。
 
 然后对容器控制面运行验收：
 
@@ -117,7 +119,7 @@ media-worker/.venv/bin/python scripts/acceptance.py \
 | 模式 | 配置 | 行为 | 验收建议 |
 | :--- | :--- | :--- | :--- |
 | Mock | `ACE_BACKEND=mock` | 本地合成和弦，单曲生成约 1.5–4 秒，时长上限 45 秒，不调用外部服务 | 默认开发与 CI 冒烟；`--timeout` 默认值足够 |
-| 真实 ACE | `ACE_BACKEND=http`、`ACE_API_HOST=127.0.0.1`、`ACE_API_PORT=23765` | 调用本机 ACE Music `/api/sessions` 与事件接口，生成时间取决于模型与队列 | 建议 `--timeout 300` 或更高；先确认 ACE 可访问且磁盘充足 |
+| 真实 ACE | `ACE_BACKEND=http`、`ACE_API_HOST=127.0.0.1`、`ACE_API_PORT=23765` | 调用同机运行的 ACE Music `/api/sessions` 与事件接口，生成时间取决于模型与队列 | 建议 `--timeout 300` 或更高；先确认 ACE 可访问且磁盘充足 |
 
 媒体面启动时读取 `.env`，同名环境变量优先。修改后端后需要重启媒体面进程；脚本本身不修改配置、不重启服务。`GET /media/v1/health` 的 `ace_backend` 字段会写入验收输出，用于确认实际使用的后端。
 

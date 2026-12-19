@@ -1,5 +1,7 @@
 # AI Radio 容器化开发环境
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 本文档定义 AI Radio 在本地以容器运行控制面与 Web 的拓扑、镜像构建方式、运行命令与验收结果。媒体面（media-worker）与 ACE Music 保持宿主机进程，不在本编排范围内。
 
 ## 1. 范围与拓扑

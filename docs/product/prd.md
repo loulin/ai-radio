@@ -1,101 +1,272 @@
-# AI Radio 产品需求规格书 (PRD)
+# Midnight FM 产品需求文档（PRD）
 
-## 1. 产品概述
+| 项目 | 值 |
+| :--- | :--- |
+| 文档状态 | **Current · lean launch**（2026-12-19 仓库快照）；本文替换旧版「对话式 AI 音乐电台」PRD，旧描述不代表 lean-launch 发布。 |
+| 事实日期 | 2026-12-19（America/Los_Angeles） |
+| 适用客户端 | Flutter iOS / Android（`products/ai-radio/app`）、Web（`products/ai-radio/web`） |
+| 适用 API | `/v1/config`、`/v1/station/now`、`/v1/library`、`/v1/requests`、`/v1/requests/:id`、`/v1/tracks/:id`、`/v1/report`、`/v1/session` |
+| 事实来源 | 该快照源码与自动测试（见文末「证据索引」）；未验证项在 `9` 单独列出。 |
+| 配套文档 | [交互规范](./interaction-spec.md) · [内容与政策](./content-and-policy.md) · [文档索引](./README.md) |
 
-AI Radio 是一款 24 小时持续播出的对话式 AI 音乐电台。听众通过 Web 浏览器收听持续不间断的公共电台节目流，通过 **Live 实时语音连麦** 或 **文字点歌** 与 AI DJ 互动，提出自然语言音乐创作需求。
+> 本文的「当前」「launch」均指本表日期时的 lean launch。未实现或默认关闭的能力均标为 **NOT in current launch**，不按可用功能描述。
 
-系统将 **音乐生成**、**节目播放** 与 **实时语音对话** 解耦为三条独立流水线：
-- AI DJ 通过语音实时回应听众、报幕、聊歌与承接冷场，不阻塞在音乐生成耗时上；
-- 点歌请求进入异步生成队列，生成完成后自动在自然切歌点插入播放；
-- 历史成曲持久缓存，支持随时重播、相似风格兜底与过期按原配方再生。
+## 1. 产品定位
 
-## 2. 产品形态与对象模型
+**Midnight FM 是一个 AI 生成的深夜电台。** 所有人共享同一条正在播出的节目流；没有账号；可听直播、用文字向曲库点歌、在本设备保存喜欢与最近听过的歌，并可设睡眠定时、分享当前歌曲。
 
-系统围绕统一对象 `Room` 构建，支持公共电台与私享房两种形态共用同一套后端能力；v1 交付 **公共电台**。
+- **要解决的问题**：深夜或独处时想要「放点声音就好」，但不想做歌单、选曲、登录或跟主播互动；也希望一句话能影响接下来播出的公共节目。
+- **定位**：单站、单节目流、无账号、以曲库轮播为主体、文字点歌为唯一节目参与方式的精简海外发布。
+- **不是**：点播平台、私人房间、语音主播产品、社交网络、生成工具控制台。
 
-| 形态 | 交互模式 | 资源与成本特征 | 版本规划 |
-| :--- | :--- | :--- | :--- |
-| **公共电台** | 1 名 AI DJ 面向所有听众；共享同一条节目流；文字全员可点歌，语音采用“举手连麦、一次一人说话” | 单次生成与单路混音服务所有听众，成本可线性摊薄 | **v1 交付** |
-| **私享点歌房** | 1 对 1 专属 Live 对话与独立节目流 | 每房间独占 Live 会话与生成槽位，需配额或计费 | 后续版本 |
+### 1.1 目标用户与使用情境
 
-核心业务对象：
-- **Station**：电台元数据，包含 DJ 人格设定、音色、音乐风格 DNA（流派/氛围/乐器倾向）、默认 BPM、调式与默认曲长。
-- **Room**：绑定单个 `Station` 的直播实例，维护当前播放曲目、下一首待播曲目、播放状态、当前连麦发言者与房间运行模式。
-- **SongRequest**：单次点歌记录，记录发起会话、自然语言描述、生成的歌词与声学参数、等待策略（`wait` / `old_first`）、生命周期状态及实时 ETA。
-- **Track**：生成完成的成曲资产，保留完整创作配方（caption、lyrics、声学参数、seed）及对应音频存储 key，可被缓存、重播、收藏（固定）。
-- **PlayQueue**：房间播放队列，记录当前正在播放和接下来即将播放的 `Track` 序列。
+- **受众**：英文界面的 18 岁以上成年听众（Welcome 脚注与法律页的 `18+ only`）；海外 lean launch 不承诺多语言。
+- **不要求**：账号、姓名、邮箱、个人资料或付费（`paid_subscription` 默认关闭）。
+- **典型情境**：睡前；夜间通勤；独处或低注意力时的背景播放；想给公共节目留一个「今晚想听的感觉」。
 
-## 3. 核心业务流程
+### 1.2 Jobs to be done
 
-### 3.1 语音连麦点歌流程
-
-1. 听众在 Web 端点击「举手连麦」获取唯一发言权（单房间同时仅允许 1 位听众开麦）。
-2. 听众通过麦克风向 AI DJ 发出自然语言点歌指令，例如：“来一首雨夜城市民谣，女声，一分钟左右。”
-3. AI DJ 理解意图，查询当前房间状态与相似缓存，调用 `request_song` 工具提交点歌请求。
-4. 服务端立即返回 `request_id`（ticket）、当前排队位置、基于实测吞吐计算的 `eta_seconds` 以及相似缓存推荐（如有）。
-5. AI DJ 立即以自然语音播报结果并引导选择等待策略，例如：“排到第 3 个，预计 2 分 10 秒。你要等新歌，还是先听一首以前的？”
-6. 听众口头或点击选择策略后，DJ 调用 `set_wait_policy`（或在直接点播旧歌时调用 `play_cached`）。
-7. 新歌在后台生成完成并转码就绪后，服务端推送事件通知 `Radio Director` 与 `Live Agent`，在下一个自然切换点插入播放并由 DJ 报幕。
-
-### 3.2 文字点歌与无连麦听众流程
-
-1. 所有听众无需登录、无需抢麦，均可直接在 Web 端输入自然语言描述提交点歌（可选填写歌词、人声描述、语言、目标时长）。
-2. 提交后服务端执行同样的缓存检索、频率校验与排队逻辑，即时返回排队序号、ETA 与等待策略选择。
-3. 队列变更、新歌生成进度与切歌事件通过 WebSocket 实时广播给房间内全部听众。
-
-### 3.3 等待策略与兜底规则
-
-| 策略 | 代码标识 | 播放行为 |
+| Job | 当前路径 | 成功判据 |
 | :--- | :--- | :--- |
-| **等新歌** | `wait` | 播放器不主动插入无关歌曲；若当前曲目播完时新歌尚未就绪，由 AI DJ 通过语音聊天、介绍创作灵感或报幕撑场，直至新歌就绪切入 |
-| **先听旧的** | `old_first` | 立即从本电台缓存池检索风格最接近的可用旧歌插入播放；新歌继续在生成队列中排队，生成完成后安排至下一个自然切歌点 |
+| 立刻有声音 | Welcome 的 `Start listening` → On Air | 首次点击即进入加载并出声；没有年龄勾选框，无需注册。 |
+| 一直听下去 | On Air 的只读直播进度；每 15 秒校验直播时间线 | 播完自动进入下一首；无需手动「下一首」。 |
+| 临时安静 | On Air 的暂停 | 只停本设备；再次播放必须重新对齐直播，不是续播旧秒数。 |
+| 提出一个想法 | Request 的单段文字 + `Send request` | 匹配曲目进入共享节目队列；无匹配时最多 3 个可点候选，不静默乱播。 |
+| 找到某一首 | Library → Songbook 搜索/翻页 | 可按 track id 请求该曲目；不是即时播放或预听。 |
+| 保存当下 | On Air 的爱心；Library 的 Liked / Recent | 仅存本设备，无后端个人资料。 |
+| 睡着后安静结束 | 睡眠定时 15 / 30 / 60 分钟 | 最后 30 秒渐弱，到点暂停；不会自动恢复。 |
+| 把歌告诉别人 | 当前曲目或请求结果的分享 → `/?track=<uuid>` | 分享落地页可解析已离开直播的曲目，仅展示公开元数据。 |
+| 报告有问题的曲目 | On Air 的 More → `Report this track`；Library 行内 More → `Report` | 可选原因（无预选）+ 可选详情；服务端保存报告。 |
 
-必须遵守的业务规则：
-- **优先查缓存**：与现有可用 `Track` 完全一致的点歌需求直接命中复用，不重复消耗 GPU；高度相似的需求返回推荐旧歌供 `old_first` 使用。
-- **点歌不清空历史**：每次点歌仅追加记录，不清除历史曲目；听众可随时请求“上一首”“再听一遍”或从历史列表中重新点播。
-- **异步非阻塞**：`request_song` 禁止同步等待生成完成，必须毫秒级返回 ticket 与 ETA。
-- **队列与播放分离**：生成队列决定“哪首歌何时产出”，播放队列决定“当前与下一首播什么”；老歌重播/兜底不进入生成队列，立即可用。
-- **单人并发保护**：无用户系统下按浏览器匿名 `client_session_id` 限制，每个会话同时最多存在 **1 个** `queued` 或 `generating` 状态的点歌请求；若排队 ETA 超过阈值（默认 5 分钟），前端与 DJ 主动建议先听旧歌。
-- **24 小时不断流**：当点歌队列和播放队列均为空时，由房间自动调度历史池歌曲或触发低优先级电台补歌任务，确保节目流永不冷场静默。
+### 1.3 心智模型
 
-### 3.4 举手连麦与打断规则
+1. **一整条公共电台在往前走**，不是各自的播放列表。`/v1/station/now` 给出全站共用的曲目、`started_at_ms`、`duration_sec`、`server_time_ms`、`schedule_version` 和 `next_track`；客户端按该虚拟时间线对齐。
+2. **本设备只能暂停自己的声音**，不能停电台，也不能改变别人的位置；点击播放就是「重新调到直播」。
+3. **点歌是进入未来的公共队列**，不是立即插入或私人点播。匹配后进入下一个可用时段；位置/ETA 来自服务端，之后会随节目表重排。
+4. **喜欢与最近是设备私有的记忆**，不构成账号，不跨设备同步，也不改变全站推荐。
+5. **AI 是明示的内容属性**，不是可选标签。
 
-- **单麦互斥**：同一时间房间内最多 1 位听众持有连麦锁（Mic Lock），其余听众仅接收下行广播流并可通过文字点歌。
-- **超时与手动释放**：连麦者可随时点击「下麦」；单次连麦设置默认最大时长（例如 90 秒）及静音超时（例如 20 秒无语音输入）自动释放，防止长时间占麦。
-- **语音打断与音乐 Ducking**：
-  - 当 AI DJ 播报或连麦听众说话时，背景音乐自动平滑压低音量（ducking），说话结束后平滑恢复。
-  - 当连麦听众在 DJ 说话过程中插话时，触发打断（barge-in），立即中止当前 DJ 语音输出并响应听众新意图。
-  - 音乐播放流与 Live 语音输入流物理隔离，不将节目音乐回送给 Live API。
+## 2. 产品原则（必须保持）
 
-## 4. 功能需求清单 (FR)
+| 原则 | 说明 | 对实现的约束 |
+| :--- | :--- | :--- |
+| **Strict live** | 共享直播时钟是唯一现实来源，进度只是展示。 | 进度不可拖动；没有 seek / skip；暂停本地化；恢复时重新请求 `/v1/station/now` 并按当前偏移加入。不得承诺「从刚才那一刻继续」。 |
+| **AI disclosure** | 用户始终知道听到的是 AI 生成内容。 | Welcome、On Air、Request、Library、Settings、分享落地页各有一处克制说明；见 [content-and-policy.md](./content-and-policy.md)。 |
+| **No account** | 收听、收藏、最近都不需要登录。 | 仅点歌/举报路径惰性申请匿名 guest pass；不是账号。收藏/最近只写本设备。 |
+| **Quiet nights** | 把操作与噪声降到最低。 | 单一夜间主画面；不显示在线人数、社交互动或生成队列；不使用虚假频谱。 |
+| **One primary action** | 每个画面只有一个明确主行动。 | Welcome：`Start listening`；On Air：中央 Play/Pause；Request：`Send request`；Library：每行 `Request`；Report：`Submit report`。 |
+| **Honest degradation** | 无法提供直播时解释清楚并保持可用。 | 直播失败进入备份播放列表并明示；都不可用才显示 `Off air`。不伪造成功，不静默改播随机结果。 |
 
-| 编号 | 模块 | 功能描述 | 优先级 |
-| :--- | :--- | :--- | :--- |
-| **FR-01** | 房间实时收听 | 听众打开 Web 页面进入 Welcome 空间；仅点击「开始收听」后解锁浏览器音频上下文并接入默认公共电台房间的实时节目混音流 | P0 |
-| **FR-02** | 当前在播状态 | On Air 只展示曲名、气质短句、时钟与实时声波；桌面悬停声波才露出暂停 / 继续与连麦点播两个并排控件；下一首、队列、歌词、在线人数和 ETA 经 Discover 抽屉查看，不占据主画面 | P0 |
-| **FR-03** | 文字点歌 | 听众提交自然语言点歌及可选参数（歌词、人声、语言、时长），返回 ticket/ETA 并支持切换 `wait` / `old_first` | P0 |
-| **FR-04** | 历史曲库与缓存兜底 | 浏览本电台历史曲目列表，支持点击“重播/插队”以及对音频已淘汰的曲目发起“按原配方重新生成” | P0 |
-| **FR-05** | 和暖暖说话与 Live DJ | 支持听众主动点击「和暖暖说话」后申请 / 释放连麦，通过麦克风与 AI DJ 实时对话，由 DJ 调用电台工具完成点歌、查状态、切歌与兜底播放 | P0 |
-| **FR-06** | 播控操作 | 支持通过 Live 工具、On Air 声波临时唤出的播放控件与歌单的跳过动作执行暂停（`pause`）、恢复（`resume`）、切歌（`skip`）；曲库提供收藏固定（`pin`）等管理操作 | P0 |
-| **FR-07** | 自动补歌与 24h 续航 | 队列空闲时自动从历史池轮播或在 GPU 空闲时发起低优先级预生成，维持 24 小时持续播出 | P1 |
-| **FR-08** | 多语言界面 | Web 界面提供简体中文、English、日本語、한국어、Español、Français、Deutsch、Português、Русский、العربية 十种语言；语言切换即时生效并持久化，全部界面文案（含无障碍标签与错误反馈）本地化，阿拉伯语为 RTL | P1 |
+## 3. 范围与功能开关
 
-## 5. Web 前端页面与交互规范
+### 3.1 lean-launch 发布包含
 
-Web 端是四个状态共享一间全屏深夜空间的沉浸式电台，而不是多栏控制台。视觉 token、1440×900 设计基线与组件映射见[视觉与交互基线](../design/midnight-fm-visual-system.md)。
+- 首次 Welcome + 18+/AI 告知（无年龄复选框）与法律页面入口。
+- On Air：当前曲目、caption、AI 标记、只读进度与时间、静音、暂停/播放、More（分享/睡眠/举报）、Up next、睡眠倒计时、爱心、分享。
+- Request：单段文字（最多 300 字符）、快捷想法、明确的 match / no match / 队列结果、候选曲目按 track id 请求。
+- Library：Songbook（搜索、分页、刷新）、Liked、Recent；每行可 `Request`、爱心、More → `Report`。
+- 设备本地 Liked/Recent；Recent 最多 20 首，实际连续播放达到阈值后写入（Native 5s，Web 3s）。
+- 睡眠定时 15/30/60 分钟（仅 debug 有 45 秒）、30 秒淡出、到点暂停、需手动播放才重新加入直播。
+- 分享：`/?track=<uuid>` 落地页；当前曲目与请求结果可分享。
+- Settings / Privacy / Terms；支持邮箱；版本号。
+- Server-controlled config：维护门、最低支持版本门、自动恢复、离线缓存与安全默认值。
+- 系统媒体集成：Android 通知 / iOS 锁屏 Now Playing 元数据与 remote Play/Pause、后台播放。
+- 举报（6 个原因 + 最多 1000 字符详情）。
 
-1. **Welcome（初始状态）**：全屏深夜书桌窗景与品牌，主文案「今晚，听点什么。」。首屏只保留两个主操作：**开始收听**（82px 象牙白半透明实体键与细线播放符号）和 **和暖暖说话**（60px 透明玻璃圆键）。浏览器音频上下文与麦克风权限都不在页面挂载时启动；前者只在点击「开始收听」后接入节目流，后者只在点击「和暖暖说话」时请求。顶部 MENU 是二级入口。
-2. **On Air（播放状态）**：当前曲目成为唯一焦点，只展示 NOW PLAYING 时钟、曲名、气质短句与实时声波；不出现进度条、音量条、队列、收藏或下载。桌面端鼠标移到声波附近才浮现并排的暂停 / 继续与连麦点播（和暖暖说话）两个圆形控件；触屏点击声波显示控件并在 4.8 秒后自动隐去；键盘 Space / MediaPlayPause 切换播放与暂停。连麦结束后回到 On Air 并继续收听。
-3. **Voice（对话状态）**：同一摄影背景进一步压暗并虚化，中央只保留 CONNECTED 计时、「暖暖」、「嗯，我在听。」、麦克风驱动的声波及「结束对话」。无 AI 头像、同心圆、气泡或文字输入框。结束对话或麦克风租约到期后回到进入前的状态。
-4. **Discover（探索状态）**：顶部 MENU 打开左侧 456px 毛玻璃抽屉，统一收纳点歌、曲库、歌单、公共电台 / 私人房间和设置；右下角唱片入口打开歌单，悬停显示正在播放 / 接下来播放。抽屉是从边缘展开的玻璃面，菜单项以发丝线分隔，不堆叠玻璃卡片。
-5. **保留的辅助能力**：点歌支持自由描述、快捷灵感、人声 / 歌词 / 语言 / 时长、排队位次 / ETA 与等待策略；歌单包含当前曲目（含歌词与下载）、播放队列、生成队列和跳过动作；曲库包含搜索、筛选、固定收藏、下载、播放与重新制作；私人房间保留音乐音量、主播音量、闪避、环境底噪、人格、音色与睡眠定时。
-6. **可达性与响应式**：桌面以 1440×900 为基线，移动端以 390×844 为基线；小屏不得出现横向滚动。抽屉为 `role="dialog" aria-modal="true"` 并圈定焦点，Esc / CLOSE / 遮罩可关闭；关闭后焦点回到触发按钮。`prefers-reduced-motion` 下关闭非必要动画。
-7. **多语言**：首期支持简体中文、English、日本語、한국어、Español、Français、Deutsch、Português、Русский、العربية 十种界面语言。顶部语言短码进入设置的「界面语言」区；切换后立即更新界面与 `html lang` / `dir`，并以 `localStorage` 与 `?lang=<locale>` 持久化、分享。首次访问优先 URL，其次本地偏好与浏览器语言，未匹配时回退简体中文。阿拉伯语为 RTL。曲名、描述、歌词、点歌输入与 DJ 回复属于内容，不随界面语言翻译。
+### 3.2 默认开关（2026-12-19 服务端初始配置）
 
-## 6. 非功能需求 (NFR)
+服务端初始值见 `products/ai-radio/service/src/modules/launch/launch-config.ts:200-238`；客户端安全默认见 `launch_flags.dart:421-474`。这些是默认值，可由内部接口更新。
 
-- **工具响应延迟**：`request_song`、`play_cached`、`get_radio_state` 等控制面接口 P95 响应时间 `< 300ms`。
-- **端到端语音交互延迟**：连麦听众停止说话到 DJ 首字音频输出的目标延迟 `< 1.5s`（取决于所选 Live API 供应商网络延迟）。
-- **播放连续性**：曲目自然播放到结尾，不提前截断、不与下一首重叠；曲间保留默认 `2.0s` 的短停顿（`TRACK_GAP_MS` 可调），再进入下一首。手动切歌仍即时响应并以短淡入淡出衔接。除有意的曲间停顿或待歌外，正常运行时不出现非预期静音断流或爆音。
-- **单写者一致性**：任何并发点歌、工具调用或手动播控操作均不会破坏房间播放顺序或导致双曲叠加播放。
-- **存储安全水位**：音频存储目录达到配额预警水位（默认 `85%`）时自动触发异步淘汰；达到硬上限（`95%`）时暂停新建生成任务，仅保留缓存旧歌播放，避免写满磁盘。
+| Flag | 默认 | lean-launch 可见行为 |
+| :--- | :--- | :--- |
+| `radio_playback.enabled` | true | `/v1/station/now` 可服务；关闭时返回服务端门控错误，客户端显示错误并可重试。 |
+| `text_song_request.enabled` | true | Request 表单可用；Library 行 `Request` 可用。关闭时 Request tab 仍可见但显示不可用说明；Library 的 Request 按钮禁用。 |
+| `text_song_request.mode` | `library_match` | 仅曲库匹配；文本匹配不会进入实时生成。 |
+| `library_browse.enabled` | true | Native 显示 Library tab；Web 显示 Library 入口。关闭时隐藏，服务端 `/v1/library` 与 `/v1/tracks/:id` 失效。 |
+| `report_button.enabled` | true | 显示 On Air / Library 举报入口；关闭时隐藏。 |
+| `live_song_generation.enabled` | **false** | lean-launch 发布不提供实时生成。UI 保留 `queued` 结果分支，但默认不可达。 |
+| `voice_call_in.enabled` | **false** | **NOT in current launch**：无连麦、无麦克风入口。 |
+| `ai_dj_live_voice.enabled` | **false** | **NOT in current launch**：无实时 AI 主持人/语音。 |
+| `private_room.enabled` | **false** | **NOT in current launch**：仅公共单站。 |
+| `browser_webgpu_generation` / `official_ace_api` / `cloud_live_relay` / `paid_subscription` | 均 **false** | 不暴露 UI；无付费/订阅。 |
+| `kill_switch.stop_all_ai_generation` / `stop_voice_call_in` / `force_library_only` | false | 服务端可改；生成相关当前不影响用户，因为实时生成本已关闭。 |
+| `maintenance.enabled` | false | true 时全屏维护门；动态清除后自动回直播。 |
+| `release.min_supported_version` / `latest_version` | `1.0.0` / `1.0.0` | 低于最低支持版本显示更新门。 |
+| `release.ios_store_url` / `android_store_url` | 空字符串 | 空时不显示商店按钮；不伪造链接。 |
+
+补充约束：
+
+- 客户端安全默认将高成本能力设为关闭（`launch_flags.dart:421-474`）。配置未加载或失败也不会开启这些能力。
+- 开关字段本身不会创建 UI。lean-launch 只消费上表列出的入口；打开 `voice_call_in` 不会出现麦克风。
+- `text_song_request.max_per_token_per_day`（默认 5）是契约字段；当前服务端请求路径未消费该计数器。发布前需补齐或移除（见 `11`）。
+- 静默刷新：冷启动先展示缓存并后台重校验；前台约每 `max(ttl, 60s)` 秒；失败退避 5→15→30→60s（带抖动）；回前台立即刷新；切后台暂停定时器（`launch_flags.dart:839-949`）。界面不出现「同步配置」操作。
+
+### 3.3 明确不在 lean-launch 发布（NOT in current launch）
+
+| 能力 | 状态/说明 |
+| :--- | :--- |
+| AI 主持人「暖暖」、语音人格、会说话的主播 | **NOT in current launch**。无可听 host、无 MOSS 会话；法律与 Settings 不宣称 host/voice，法律说明本版本不提供 voice call-in 或麦克风录音、不请求麦克风访问。 |
+| 连麦 / 语音点歌 / 麦克风 / 实时语音对话 | **NOT in current launch**。`voice_call_in`、`ai_dj_live_voice` 默认关闭，launch UI 无入口。 |
+| PCM / WebSocket 直播流、旧房间实时事件 | lean-launch 用 `/v1/station/now` + CDN HTTP 音频文件；旧代码仍在仓库，但入口不挂载。 |
+| 私人房间 / 独立电台 | **NOT in current launch**。 |
+| 生成队列 UI、生成进度、等待策略 `wait` / `old_first`、实时 AI 生成 | **NOT in current launch**；默认生成关闭；`queued` 分支不是默认用户路径。 |
+| 旧 5 屏 / 4 tab 信息架构 | 退役；Native 当前为 Welcome + 3 tabs（On Air/Request/Library）+ modal sheets。 |
+| 多语言 UI（10 种语言） | **NOT in current launch**；launch UI 固定英文。 |
+| Seek、跳过、上一首、播放队列页、歌词、下载、预听/试听 | **NOT in current launch**；只有只读进度与 `Up next` 文本。 |
+| 在线人数 / 社交 presence | 未实现；不显示假数字。 |
+| 账号、登录、跨设备资料、付费订阅 | 无。 |
+| 用户可见的编辑/审核后台 | 不在 launch 客户端范围；服务端有内部维护/下架接口（`launch-internal.controller.ts`）。 |
+| 正式 App Store / Play 链接 | 默认空；只有配置 HTTPS URL 才出现按钮。 |
+
+## 4. 名词表
+
+| 术语 | 含义与约束 |
+| :--- | :--- |
+| **Station / 公共电台** | 唯一全站共享节目流；不存在频道或私人电台选择。 |
+| **Now / `StationNow`** | `GET /v1/station/now` 响应：当前曲目、起止时间、当前偏移、`schedule_version`、下一首。 |
+| **Live offset** | 由服务端时间与曲目开始时间推导的当前播放秒数；客户端用单调时钟本地推进并周期校正。 |
+| **Schedule version** | 节目表版本号。当前曲目播放中即使轮询到更大版本，也不提前切歌，只在边界应用。 |
+| **Track** | AI 生成音乐资产：id、序号、标题、caption、时长、AI 标记、audio_path 等。 |
+| **Library / Songbook** | 可浏览、搜索的可用曲库；不等于当前播放队列。 |
+| **Request / SongRequest** | 文字请求或 track-id 直接请求；`outcome` 为 `library_match` / `queued` / `no_match`。 |
+| **Queue placement** | `queue_position` / `eta_seconds`，服务端按当前节目表给出的 upcoming 位置与预计开始时间；可能随重排变化。 |
+| **候选（`similar_tracks`）** | `no_match` 时最多 3 条相近的真实曲目；必须用户单独点 `Request` 才排队，绝不自动排队。 |
+| **Guest pass** | 点歌/举报限流用的 30 天随机凭证，不含姓名邮箱。Native 存 Keychain/Android Keystore，Web 存 HttpOnly cookie `ai_radio_guest`；不是账号。 |
+| **Liked / Recent** | 仅本设备。Liked 为手动爱心；Recent 是在实际连续播放达到阈值后自动记入，最多 20 条、新到旧、按 id 去重。 |
+| **Fallback / Backup playlist** | 直播失联时的备用时间线：按 manifest 的时钟循环播放，每 15 秒尝试恢复直播，并明示备份状态。 |
+| **On Air** | Native 第一 tab／直播主页。 |
+| **Share landing** | Web `/?track=<uuid>` 页面，通过 `GET /v1/tracks/:id` 读取公开元数据；下播后仍可解析。 |
+| **Report** | 用户提交的曲目举报；6 选 1 原因、详情可选；不展示举报人身份。 |
+| **Maintenance / Update gate** | 服务端驱动的全屏门；自动解除，Native 自动重新接线。 |
+
+## 5. 功能需求（可验收行为）
+
+完整状态、文案与边界见 [interaction-spec.md](./interaction-spec.md)。
+
+| 编号 | 需求 | 现状与证据 |
+| :--- | :--- | :--- |
+| FR-01 | 启动先解析 bootstrap、配置与门控；维护/版本门优先于 Welcome；门自动解除后回电台。 | 已实现：`launch_shell.dart:163-260`、`launch_flags.dart:839-949`。 |
+| FR-02 | 首次 Welcome 展示品牌、定位、AI 披露、`Start listening`、`No account needed · No name or email required`、法律链接、`18+ only`；**无** 18+ 复选框。 | 已实现：`launch_shell.dart:622-752`；`launch_shell_test.dart`。 |
+| FR-03 | 点 `Start listening` 同一次手势开始加载直播；Native 记住 Welcome，下次直接进入 On Air；Web 每次载入仍点一次 `Start listening`。 | 已实现：`launch_shell.dart:99-113`；Web `RadioRoom.tsx:195-208`。 |
+| FR-04 | 直播：`GET /v1/station/now` → 按当前 offset 加载音频 → 播放；进度只读并随单调时钟推进；15s 轮询不打断当前歌，只在边界应用新表。 | 已实现：`timeline_controller.dart:596-916`、`timeline_math.dart:170-207`。 |
+| FR-05 | 暂停仅本设备；恢复必须 fetch 最新 `now` 并 seek 到当前直播偏移；没有 seek / skip / 上一首。 | 已实现：`timeline_controller.dart:1451-1553`、`radio_audio_handler.dart:89-98`。 |
+| FR-06 | 直播失败先有限重连，再进 Backup playlist；恢复直播后自动切回；备份也失败才 `Off air`。 | 已实现：`timeline_controller.dart:596-667`、`1003-1368`。 |
+| FR-07 | Request：1–300 字符自由文本；无账户可用；成功显示匹配曲目与队列位次/ETA（若有）；无匹配显示最多 3 个候选且需用户点选；错误有明确说明。 | 已实现：`launch_request_view.dart:95-342`、`launch_api.dart:764-819`、`launch-request.service.ts:423-604`。 |
+| FR-08 | 点歌/候选/曲库行请求均带 `Idempotency-Key`；guest token 惰性申请、过期/401 后刷新重试；不持久化账号资料。 | 已实现：`guest_session.dart:157-255`、`launch_request_view.dart:107-130`、`launch_library_view.dart:224-295`。 |
+| FR-09 | Library：Songbook 搜索（服务端语义匹配）、分页 30、刷新、空/错/加载态；`Songbook` / `Liked` / `Recent` 三书架；本地书架明示 `saved on this device only`。 | 已实现：`launch_library_view.dart`；`launch-request.service.ts:867-946`。 |
+| FR-10 | 每行有 `Request`、爱心、More→`Report`；非预览播放。`track_id` 进入同一公平 next-slot 路径；成功后显示服务端返回的位次/ETA。 | 已实现：`launch_library_view.dart:224-345`、`launch-request.service.ts:485-515`。 |
+| FR-11 | Liked/Recent 仅存本设备；Recent 最多 20、去重、新到旧；实际连续播放达到阈值才记入（Native 5s、Web 3s）；不写后端。 | 已实现：`local_library.dart:11-17`、`290-324`；Web `RadioRoom.tsx:34-36`、`183-190`。 |
+| FR-12 | 睡眠定时 15/30/60（debug 45s）；显示 `Sleep timer · MM:SS` 与取消；最后 30s 线性淡出；到点暂停且不自动重连；手动播放恢复全音量并重取直播；取消恢复音量。 | 已实现：`launch_sleep_timer_sheet.dart:11-169`、`timeline_controller.dart:466-571`、`1479-1553`；`timeline_sleep_timer_test.dart`。 |
+| FR-13 | 分享当前曲目/请求结果：`webOrigin` + `/?track=<uuid>`；Native 调 OS 分享；Web 用 Web Share 或复制链接；失败有可见反馈。 | 已实现：`launch_links.dart:7-48`、`launch_on_air_view.dart:37-71`、`web/src/launch/share.ts`。 |
+| FR-14 | 分享落地：`/?track=<uuid>` 调 `/v1/tracks/:id`；显示标题/caption/时长/声线（如可读）、AI 标注、是否 On air；`Listen live`；下播仍可解析；下架/不可用明确失败。 | 已实现：`TrackLanding.tsx`、`launch-request.service.ts:948-970`。 |
+| FR-15 | Settings：仅 AI 告知、Privacy、Terms、Support 邮箱、版本；无 ops 术语、无账号、无语言切换；法律页为全屏英文阅读页。 | 已实现：`launch_settings_sheet.dart`、`launch_legal_page.dart`；`launch_shell_test.dart`。 |
+| FR-16 | 举报：On Air More 或 Library 行 More 进入；6 个原因无预选；详情 ≤1000；成功后显示参考号；失败留在表单。 | 已实现：`launch_report_sheet.dart`、`launch_shell_test.dart`。 |
+| FR-17 | 维护门显示配置消息；版本门显示版本并可点商店链接（仅 URL 非空）或邮件支持；都有 `Check again`；自动解除/重试后回电台。 | 已实现：`launch_shell.dart:854-1016`。 |
+| FR-18 | 配置/bootstrap 缓存、离线安全默认与 fallback；回前台刷新配置；播放错误/门控变化触发静默配置刷新。 | 已实现：`launch_bootstrap.dart:446-488`、`launch_flags.dart:839-949`、`launch_shell.dart:163-186`。 |
+| FR-19 | 后台/系统媒体：Android 前台服务、iOS audio 后台模式；Now Playing 显示标题、caption、时长、来源；仅 Play/Pause（无 seek/skip）；缓冲/重连保持播放意图但暂停后不自动重启；中断不自动恢复。 | 已实现：`main.dart:24-45`、`radio_audio_handler.dart`、`just_audio_timeline_port.dart:240-271`；真机边界见 `9`。 |
+| FR-20 | 不显示在线人数、无广告、无 analytics SDK；固定英文；无生成队列、多语言切换。 | 代码搜索与 `3.3`。 |
+
+## 6. 信息架构（摘要）
+
+- **Native App**：Splash → 门（维护/更新，如有）→ Welcome（首次）→ 主壳：顶栏 `Midnight FM` + Settings，底部 3 tabs：`On Air`、`Request`、`Library`（`library_browse` 关闭时隐藏 Library）。另有 More sheet、Sleep timer sheet、Settings sheet、Report sheet、全屏法律页。详见 [interaction-spec.md](./interaction-spec.md)。
+- **Web**：同一套单站体验，但 Welcome / On Air 是主舞台；Request、Library、Settings 以侧边 drawer 打开；`?track=` 是独立落地页；`/privacy`、`/terms` 是独立路由。**Web 没有原生那样的 3 个底部 tab。** 这是 lean-launch 实现差异。
+- 三个顶层领域为 **On Air / Request / Library**；Settings、Sleep、Report、Legal 是模态/次级页，不是第四主 tab。
+
+## 7. 非功能需求与实现边界
+
+仅列有代码或测试依据的约束；没有量化承诺的写 TBD，不编造 SLA。
+
+| 维度 | lean-launch 实现/要求 | 证据 |
+| :--- | :--- | :--- |
+| 启动超时 | Bootstrap 获取超时 2800ms；失败回退到上次有效缓存，再无则内置 fallback（使用当前环境 origin）。 | `launch_bootstrap.dart:16`、`446-488`。 |
+| 直播时延预算 | `/v1/station/now` 超时 2600ms；用 RTT/2 估计服务器时钟中点，之后按本地单调时钟推进并周期 re-anchor。 | `launch_api.dart:665-672`、`timeline_math.dart:40-68`。 |
+| 同步节奏 | now 轮询 15s；ticker 250ms；卡顿检测 7000ms（仅前台）；首次轮询失败 900ms 重试；连接最多 2 次；边界最多 3 次 fresh-now。 | `timeline_controller.dart:236-243` 及对应方法。 |
+| 备用播放 | Fallback manifest 顺序：内存 → SharedPreferences → 网络（2800ms 超时）；按服务端时钟在循环表中定位；每 15s 试恢复 live。 | `timeline_controller.dart:1040-1237`、`timeline_math.dart:271-376`。 |
+| 配置 TTL | 服务端 `ttl_sec = 60`；客户端有效刷新不低于 60s；退避带 20% 抖动；失败保留上一份有效配置。 | `launch-config.ts:126`、`launch_flags.dart:666-700`、`839-949`。 |
+| 可用性 / SLA | **TBD**。没有产品级 uptime、并发、P95 延迟目标或容量承诺。 | — |
+| 数据与隐私 | 无账号；guest token 30 天（Native Keychain/Keystore；Web HttpOnly cookie）；请求文本 ≤300、举报详情 ≤1000 被保存；限流用带密钥的 IP 日哈希；Liked/Recent 仅本设备，随卸载/清站点数据消失。 | `guest_session.dart`、`guest-token.ts:4`、`launch-validation.ts`、法律正文。 |
+| 内容合规 | 18+ only；AI-generated 披露；提交文本先过内容过滤（CSAM/性暴力、自残指导、暴力/恐怖、仇恨、真人歌手模仿等词表）。 | `content-filter.ts`、`launch_legal_page.dart:44-131`。 |
+| 无障碍（设计意图） | 关键控件有显式语义标签；进度播报为 `Live progress` 而非 seek；触控目标多用 44×44；Web 进度用 `role="progressbar"` 与 live value text。**无完整 WCAG 审计；TBD。** | 各视图 Semantics；`RadioRoom.tsx:339-356`。 |
+| 本地化 | 仅英文 UI；无语言切换；无 RTL。 | launch 视图源码无 i18n。 |
+| 遥测 | launch 客户端代码未发现 analytics/telemetry SDK 调用；法律页声明不出售数据、无跨上下文广告追踪。无独立合规认证。 | 静态搜索；法律文本。 |
+
+## 8. 内容、AI 与政策（摘要）
+
+- 所有曲目都来自 AI 生成曲库；Welcome、On Air、Request、Library、Settings、落地页均披露。详见 [content-and-policy.md](./content-and-policy.md)。
+- 18+ 要求出现在 Welcome 脚注与法律页，不做阻塞复选框或年龄验证；商店/地区年龄分级合规为开放项（`11`）。
+- 点歌文字会被服务端保存并可进入公共节目；Web Request drawer 已有公开广播提醒，Native Request 尚无该提醒（`11`）。
+- 报告由服务端保存为 `received`；运营可通过内部受保护的下架接口处理，客户端没有审核后台。下架曲目从 station now、曲库、请求匹配、分享元数据与 CDN 排除。
+- 非 AI 的人工策展/用户投稿内容不在 lean-launch 发布。
+
+## 9. 验证状态与已知未验证项（截至 2026-12-19）
+
+**已有自动测试/代码覆盖（不声称真机实听）**：Welcome/单次点击开始/再次进入/暂停后恢复 live/只读进度/静音/分享 URL/爱心/睡眠入口/举报/Settings/维护与更新门/fallback（`app/test/features/launch/launch_shell_test.dart`）；时间线边界、轮询、fallback、sleep、后台假卡顿、audio handler 不变量与 artwork 缓存（`app/test/core/launch/*`、`app/test/core/audio/*`）；请求/曲库/本地库/自动同步（`launch_request_library_test.dart`、`local_library_test.dart`、`launch_auto_sync_test.dart`）；Web 对应测试在 `web/src/launch/*.test.*`。
+
+**已观察但未完全验证（不得宣称已通过）**：
+
+- **Android 系统媒体按键（已修复，2026-12-19）**：原 `audioplayers` 的 MediaPlayer/setPlaybackParams 路径已换成 `just_audio`/Media3；Pixel 8 / Android 17 真机记录到 `AudioPlaybackConfiguration ... state:started`、`Media button session is com.midnightfm.ai_radio`，`cmd media_session dispatch pause/play` 与 `KEYCODE_MEDIA_PLAY_PAUSE` 均可暂停/恢复，FGS 与 wake lock 在跨曲边界后保持。见 2026-12-19 内部设备验证记录（未随仓库分发）；实体有线耳机与蓝牙按键仍需人工验证。
+- 睡眠定时**真实 15 分钟到期**未做真机等待验证（已有假时钟单测）。
+- 实际出声/音量/音质、物理耳机/蓝牙按键、来电/静音/路由切换、iOS 实体机锁屏控制中心，未完整验证。
+- 最终重建后的 Recent、完整 UI 冒烟、生产部署（R2/HTTPS/商店 URL）未验证。
+- iOS 模拟器不渲染锁屏 Now Playing 控件；只验证了元数据写入日志。
+
+## 10. 发布验收 / Definition of Done
+
+发布签字前逐项满足；每项都要有命令/测试/设备结果记录（本文件不是验收报告）。
+
+- [ ] 首次启动（无缓存）：Splash → Welcome；可见 `AI-generated music`、`Start listening`、`No account needed · No name or email required`、`18+ only`、Privacy/Terms；没有年龄勾选框；点一次即加载直播。
+- [ ] 已有 Welcome 确认时 Native 直接进 On Air 并自动播放；Web 每次打开仍一键 `Start listening` 且不需登录。
+- [ ] 直播状态可读：标题、caption、AI 标注、只读进度、时间、源码状态（Live / Paused / Backup playlist / Reconnecting… / Off air）与文案正确；没有 seek、skip、上一首、队列页、歌词、下载、人数。
+- [ ] 暂停只停本设备、进度冻结、显示 `Play rejoins the live station.`；再次播放发 fresh `/v1/station/now` 按当前 offset 加入；跨边界则新曲目生效。
+- [ ] 边界/版本：同曲目 mid-track 的 `schedule_version` 不重启音频；边界先 pendingNow，否则最多 3 次 fresh-now；失败转 backup 并明示。
+- [ ] Fallback：两次连接失败或两次轮询失败进入备份（`Backup playlist` + notice）；按 manifest 时钟循环；每 15s 或回前台尝试 live；都不可用才 `The signal is quiet.` + `Off air`，`Try again` 可用。
+- [ ] 睡眠：15/30/60（debug 45s）；显示 `Sleep timer · MM:SS`；最后 30s 淡出；到点暂停且不自动拉流/恢复；手动 Play 重取 now、恢复全音量；`Cancel timer`/`Cancel` 可用；后台/锁屏同语义。
+- [ ] 点歌：300 限制；空/超长禁用；loading 防重复；网络错误保留同 idempotency key 重试；成功后 position/ETA 来自真实响应；`library_match` 标题与 degraded 原因相符；`no_match` 不自动排队，最多 3 候选，点选 `track_id` 后更新；限流/内容过滤/功能关闭错误对应副本。
+- [ ] Library：三个书架；搜索防抖 320ms、空/无结果/错误/重试/分页可用；每行 `Request` 的 busy、成功、`TRACK_NOT_FOUND`、限流、网络/服务器错误正确；爱心持久化；Report 只在 More；无预听/立即播放。
+- [ ] Liked/Recent：仅本设备；Recent 达阈值后进入、去重、新到旧、≤20；卸载/清除后消失；UI 明示 `saved on this device only`；损坏数据不崩溃。
+- [ ] 分享：On Air/请求结果地址 `webOrigin/?track=<uuid>`；caption 空/非空时文案正确；Web Share 失败/Abort 的 fallback 与提示正确；落地页下播后仍可解析、显示 On air now、`Listen live` 进入直播。
+- [ ] 举报：6 原因无预选；详情选填 ≤1000；失败留表单；成功显示参考号；`report_button` 关闭时入口消失；未选原因不可提交。
+- [ ] Settings/Legal：仅 AI 告知、Privacy、Terms、支持邮箱、版本；可返回；无语言/账号/调试入口。
+- [ ] 维护/更新门：消息与配置相符；清除后自动回直播；低于最低支持版本被挡住；仅 URL 非空显示商店按钮；`Check again` 与邮件可用。
+- [ ] 配置/离线：冷启动用缓存；失败退避不闪 loading；回前台立即刷新；bootstrap/config 失败不崩溃、不开高成本能力。
+- [ ] 媒体/后台：Now Playing metadata 与当前曲目/来源同步；Remote Play/Pause 走 strict-live；seek/skip 被忽略；缓冲/重连保持播放意图；暂停/睡眠到期后任何回调都不能自动开播；真机验证通过（Pixel 8 / Android 17 的媒体键、FGS、wake lock 已有 2026-12-19 记录；实体耳机/蓝牙与物理 iPhone 仍为人工未验证项）。
+- [ ] 无 analytics SDK；无假在线人数；无多语言；无已退役入口。
+- [ ] 文档一致性：Native Request 公共广播提醒补齐或书面接受；`max_per_token_per_day` 的契约/实际行为一致（见 `11`）。
+
+## 11. 已知缺口与建议开放问题
+
+> 这些是 lean-launch 实现的边界，不是已实现功能。不要写进对外能力宣传。
+
+**P0 / 发布门**
+
+1. **已关闭（2026-12-19）**：Android 系统媒体按键路由已随 just_audio/Media3 迁移修复并在 Pixel 8 上通过 ADB dispatch 与 KEYCODE_MEDIA_PLAY_PAUSE 复验；实体耳机 / 蓝牙键仍是人工未验证项。见 2026-12-19 内部设备验证记录（未随仓库分发）。
+2. 真机睡眠 15 分钟到期、实际可听输出、物理耳机/蓝牙/来电中断、iOS 实体机锁屏控制，需要人工验证后才可对外宣称。
+
+**产品与文案不一致**
+
+3. **Web 与 Native 信息架构/细节不一致**：Native 是 3 tabs + modal sheets；Web 是 On Air 主舞台 + Request/Library/Settings drawer、无底部 tabs。Native 记住 Welcome，Web 不记住。Native Recent 阈值 5s，Web 3s。Web Request 保留可选 `More options`（Style or voice / Language / Length）与不同快捷想法；Native Request 只有 prompt。Web 有音量滑杆，Native 只有 mute。Web Settings/Legal 文案与版本显示方式不同。需要决定统一，或长期标注平台差异。
+4. **Native Request 没有公开广播/勿填个人信息提醒**；Web drawer 有 `Requests are text only... may be broadcast publicly`。两者应一致；建议补进 Native。
+5. **已关闭（2026-12-19）**：旧 host/voice 措辞已清理。Settings 与 Legal 只描述 AI 生成的音乐、歌词与字幕，并明确本版本不提供 voice call-in 或麦克风录音、不请求麦克风访问。
+6. **版本号硬编码**：Native Settings 显示 `Version 1.0.0 (1)`，来自 `launchAppVersion` 常量而非构建号；发布前对齐。
+7. **曲库内容/语义检索**：当前是词表 + 受控标签 + 同义词打分（`library-match.ts`），不是 embedding；Library total 可能很大；曲库含多语言演唱与旧元数据；无人工听审、无歌词/来源说明。需要团队做抽听、标签清理、阈值管理和旧曲去留决策。
+8. **`text_song_request.max_per_token_per_day` 未消费**：默认 5 只是配置字段；当前还看到 per-IP 请求限流 20/日。要么实现 per-guest 计数并补错误文案，要么删字段。
+9. **举报/审核**：无用户可见审核台；服务端 `launch_reports` 停在 `received`；内部下架接口存在但无流程/SLA 说明。API 支持 `request_id` 举报，但 lean-launch UI 只传 `track_id`。需要明确谁审、多久处理、理由与恢复。
+10. **音乐封面**：Now Playing 用本地 3 张按 track id 确定性选出的氛围图（`selectMediaArtName`）；API 无 per-track artwork 字段，不是真实封面。
+11. **无歌词 / 无队列页 / 无在线人数 / 无社交**：均为已知产品缺口；「Up next」只有标题。
+12. **年龄/儿童合规**：18+ 仅脚注与法律文本、无实际年龄验证；目标地区商店分级与隐私合规需法务确认。
+13. **本地库局部显示**：从 On Air 收藏/最近写入的 `SavedTrack` 无 `trackNo`，UI 仍会拼出 `#0`（`launch_library_view.dart` 用 `track.trackNo`；`SavedTrack.fromTimeline` 未提供）。需隐藏无序号行或补全 metadata。
+14. **无障碍与性能指标**：没有完整 WCAG 审计，没有性能/延迟/容量 SLA。需单独定义，不在当前 PRD 编造。
+
+## 12. 证据索引
+
+- 入口与主壳：`app/lib/main.dart`、`app/lib/src/app/launch_radio_app.dart`、`app/lib/src/features/launch/launch_shell.dart`
+- 直播时序：`app/lib/src/core/launch/timeline_controller.dart`、`timeline_math.dart`、`just_audio_timeline_port.dart`
+- Flags / bootstrap / API：`launch_flags.dart`、`launch_bootstrap.dart`、`launch_api.dart`
+- Local library：`local_library.dart`、`guest_session.dart`、`launch_links.dart`
+- 界面：`launch_on_air_view.dart`、`launch_request_view.dart`、`launch_library_view.dart`、`launch_sleep_timer_sheet.dart`、`launch_settings_sheet.dart`、`launch_report_sheet.dart`、`launch_legal_page.dart`
+- 系统媒体：`app/lib/src/core/audio/radio_audio_handler.dart`、`app/lib/main.dart`
+- Web launch：`web/src/launch/LaunchApp.tsx`、`RadioRoom.tsx`、`RequestDrawer.tsx`、`LibraryDrawer.tsx`、`TrackLanding.tsx`、`useTimelinePlayer.ts`、`share.ts`、`flags.ts`
+- 服务端：`service/src/modules/launch/launch-config.ts`、`launch-public.controller.ts`、`launch-request.service.ts`、`launch-timeline.service.ts`、`launch-outcome.ts`、`launch-validation.ts`、`content-filter.ts`
+- 测试：`app/test/features/launch/*`、`app/test/core/launch/*`、`app/test/core/audio/*`、`app/integration_test/launch_e2e_test.dart`、`web/src/launch/*.test.*`
+- 未决事项以本文 §11 为准；历史工作记录未随仓库分发，不作为正式文档依据。

@@ -372,6 +372,9 @@ describe('LaunchApp welcome, on-air and settings (normal UI)', () => {
     expect(privacy).toContain('18');
     expect(privacy).toContain('liked tracks');
     expect(privacy).toContain('recently played');
+    expect(privacy).toContain('Voice call-in is not offered in this release');
+    expect(privacy).toContain('does not request microphone access');
+    expect(privacy).not.toMatch(/host voices/i);
     expect(privacy).not.toMatch(/anonymous/i);
     await unmountApp();
 
@@ -385,6 +388,8 @@ describe('LaunchApp welcome, on-air and settings (normal UI)', () => {
     expect(terms).toMatch(/warranty/i);
     expect(terms).toContain('display-only');
     expect(terms).toContain('rejoins whatever is on air');
+    expect(terms).toContain('There are no human hosts or human voices.');
+    expect(terms).not.toMatch(/host voices/i);
     expect(terms.toLowerCase()).not.toContain('seek');
     expect(terms).not.toMatch(/pause, seek/i);
     expect(terms).not.toMatch(/anonymous/i);

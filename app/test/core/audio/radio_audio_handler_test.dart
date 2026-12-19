@@ -115,6 +115,152 @@ void main() {
   );
 
   test(
+    'cold-start loading without a track never reports playing or emits metadata',
+    () async {
+      final ProviderContainer container = ProviderContainer();
+      addTearDown(container.dispose);
+      final RadioAudioHandler handler = RadioAudioHandler(container: container);
+      final List<PlaybackState> states = <PlaybackState>[];
+      final List<MediaItem?> items = <MediaItem?>[];
+      final stateSubscription = handler.playbackState.listen(states.add);
+      final itemSubscription = handler.mediaItem.listen(items.add);
+      addTearDown(stateSubscription.cancel);
+      addTearDown(itemSubscription.cancel);
+
+      handler.updateFromTimeline(
+        TimelineState.initial().copyWith(
+          phase: TimelinePhase.loading,
+          statusMessage: 'Tuning in to Midnight FM…',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(handler.mediaItem.value, isNull);
+      expect(
+        items.whereType<MediaItem>(),
+        isEmpty,
+        reason: 'no track means no MediaItem, not an empty-title placeholder',
+      );
+      final PlaybackState playback = handler.playbackState.value;
+      expect(playback.playing, isFalse);
+      expect(playback.controls.map((MediaControl c) => c.action), <MediaAction>[
+        MediaAction.play,
+      ]);
+      expect(states.every((PlaybackState s) => !s.playing), isTrue);
+    },
+  );
+
+  test('busy phases without a real track carry no playing intent', () async {
+    final ProviderContainer container = ProviderContainer();
+    addTearDown(container.dispose);
+    final RadioAudioHandler handler = RadioAudioHandler(container: container);
+
+    for (final TimelineState busy in <TimelineState>[
+      TimelineState.initial().copyWith(phase: TimelinePhase.loading),
+      TimelineState.initial().copyWith(phase: TimelinePhase.buffering),
+      TimelineState.initial().copyWith(phase: TimelinePhase.reconnecting),
+      TimelineState.initial().copyWith(
+        phase: TimelinePhase.buffering,
+        trackId: 'track-without-title',
+      ),
+      TimelineState.initial().copyWith(
+        phase: TimelinePhase.reconnecting,
+        title: 'Title without id',
+      ),
+    ]) {
+      final String label =
+          '${busy.phase.name} id=${busy.trackId} title="${busy.title}"';
+      handler.updateFromTimeline(busy);
+      expect(busy.hasTrack, isFalse, reason: label);
+      expect(handler.mediaItem.value, isNull, reason: label);
+      expect(handler.playbackState.value.playing, isFalse, reason: label);
+      expect(
+        handler.playbackState.value.controls.map((MediaControl c) => c.action),
+        <MediaAction>[MediaAction.play],
+        reason: label,
+      );
+    }
+    await Future<void>.delayed(Duration.zero);
+  });
+
+  test(
+    'every phase maps to playback intent only when audio is intended or busy with a track',
+    () {
+      final ProviderContainer container = ProviderContainer();
+      addTearDown(container.dispose);
+      final RadioAudioHandler handler = RadioAudioHandler(container: container);
+      final TimelineState withTrack = TimelineState.initial().copyWith(
+        phase: TimelinePhase.playing,
+        trackId: 'track-a',
+        title: 'Track A',
+        durationSec: 200,
+      );
+      const Map<TimelinePhase, bool> expectedWithTrack = <TimelinePhase, bool>{
+        TimelinePhase.idle: false,
+        TimelinePhase.loading: true,
+        TimelinePhase.buffering: true,
+        TimelinePhase.playing: true,
+        TimelinePhase.paused: false,
+        TimelinePhase.reconnecting: true,
+        TimelinePhase.fallback: true,
+        TimelinePhase.error: false,
+      };
+
+      for (final TimelinePhase phase in TimelinePhase.values) {
+        final TimelineState state = withTrack.copyWith(phase: phase);
+        handler.updateFromTimeline(state);
+        final PlaybackState playback = handler.playbackState.value;
+        expect(
+          playback.playing,
+          expectedWithTrack[phase],
+          reason: 'with track: $phase',
+        );
+        expect(
+          playback.controls.map((MediaControl c) => c.action),
+          <MediaAction>[
+            expectedWithTrack[phase]! ? MediaAction.pause : MediaAction.play,
+          ],
+          reason: 'with track controls: $phase',
+        );
+      }
+
+      // playing/fallback without a track is unreachable: the controller sets
+      // the track before those phases. Cover every reachable empty state.
+      for (final TimelinePhase phase in <TimelinePhase>[
+        TimelinePhase.idle,
+        TimelinePhase.loading,
+        TimelinePhase.buffering,
+        TimelinePhase.paused,
+        TimelinePhase.reconnecting,
+        TimelinePhase.error,
+      ]) {
+        final TimelineState state = TimelineState.initial().copyWith(
+          phase: phase,
+        );
+        handler.updateFromTimeline(state);
+        final PlaybackState playback = handler.playbackState.value;
+        expect(playback.playing, isFalse, reason: 'without track: $phase');
+        expect(
+          playback.controls.map((MediaControl c) => c.action),
+          <MediaAction>[MediaAction.play],
+          reason: 'without track controls: $phase',
+        );
+        expect(
+          playback.processingState,
+          phase == TimelinePhase.error
+              ? AudioProcessingState.error
+              : phase == TimelinePhase.loading ||
+                    phase == TimelinePhase.buffering ||
+                    phase == TimelinePhase.reconnecting
+              ? AudioProcessingState.buffering
+              : AudioProcessingState.idle,
+          reason: 'without track processing: $phase',
+        );
+      }
+    },
+  );
+
+  test(
     'buffering / loading / reconnecting keep playing intent and Pause control',
     () {
       final ProviderContainer container = ProviderContainer();

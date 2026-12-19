@@ -1,186 +1,604 @@
-# Midnight FM Flutter App UI 设计规范
+# Midnight FM 移动端 UI 设计规范
+
+> **状态**：lean-launch · 截至 2026-12-19。本文描述 `lib/main.dart` 挂载的 `LaunchRadioApp` → `LaunchShell` 及其三个 Tab 视图、sheet、法律页，以及 `radio_audio_handler.dart` 的 Now Playing 资产。
+> **约定**：引号内的字符串是代码里的界面原文（英文、含 `…` 与 `—`），实现与测试不要改写；正文为简体中文。行为与验收见 [UX 规范](./ux-spec.md)；产品范围见 [PRD](../product/prd.md) 与 [交互规范](../product/interaction-spec.md)。
+> **标注**：**已验证** = 当前测试有断言；**设计基线** = 规范定义但无 launch 专用自动化断言；**TBD** = 未确认，不要自行补全。
 
 ## 1. 设计方向
 
-**Warm Signal / 暖频**：深夜电台的编辑式极简。界面在「夜色」与「暖纸」两种表面之间切换，用宋体大标题、极细声波线、1px 细分割线和唯一的信号橙建立识别。歌曲没有专辑封面，歌名本身就是封面。
+Midnight FM 的界面是深夜电台的编辑式极简播放器：单列、文字优先、1px 细线分隔、一个信号橙强调色。它不是卡片瀑布、数据看板、社交 feed 或拟物收音机。
 
-- 产品名：Midnight FM（界面 wordmark 使用全大写 **MIDNIGHT FM**）
-- 主播：**AI 主播暖暖**
-- 品牌句：**A Radio for the Hours Between.**
-- 表格基准：393 × 852；安全区、底部手势区按平台处理。
-- 视觉关键词：安静、克制、温暖、精确、编辑感、夜间感。
-- 不是：卡片式 Web 控制台、数据仪表盘、AI 助手、社交产品、复古拟物收音机、霓虹科技风。
+- **两种固定表面**（`RadioSurface`，`design_system/radio_tokens.dart`）：`night` 用于 On Air、Library、splash / gates、全部 sheet；`paper` 用于 Request 与法律阅读页。表面的选择由屏幕决定，不跟随系统 light / dark。
+- **App 内没有专辑封面**：曲名就是视觉主体。整屏只有低对比氛围背景（§2.5）；系统媒体控件另外使用方形 artwork（§2.6）。
+- **强调色只做小面积**：状态点、进度、选中下划线。没有发光、渐变按钮、彩色标签或投影。
+- **一屏一个主动作**。次要操作收在 `More` 或 overflow。
+- 全部界面文案英文，无多语言切换。
+- 设计基线：393 × 852 竖屏；24 页面边距、56 顶栏、56 底部 Tab、44 最小点击区。
 
 ## 2. 设计 token
 
-颜色以参考稿取色后的可读性校准结果为准，集中定义在一个设计 token 文件中，页面不得散落 hex。
-
 ### 2.1 颜色
 
-| Token | 建议值 | 用途 |
+| Token | 值 | 用途 |
 | :--- | :--- | :--- |
-| `night.base` | `#111B18` | 夜色页面底色（没有照片时） |
-| `night.raised` | `#1A2723` | 夜色表面次级层 |
-| `night.text` | `#F1E7D6` | 夜色表面主文字 |
-| `night.muted` | `#ADA697` | 夜色次要文字、编号、元数据 |
-| `night.line` | `#F1E7D6` 22% | 夜色细分割线 / 细描边 |
-| `paper.base` | `#E9DFD2` | 暖纸页面底色 |
-| `paper.text` | `#17221F` | 暖纸主文字 |
-| `paper.muted` | `#625D53` | 暖纸次要文字（以 `radio_tokens.dart` 的可读性校准值为准） |
-| `paper.line` | `#17221F` 18% | 暖纸细分割线 |
-| `signal` | `#C46A3C` | 唯一强调色：在线点、进度位置、选中短线、收藏/状态 |
-| `danger` | `#9B4A3A` | 取消/错误等少量语义色（与 signal 区分开） |
+| `nightBase` | `#111B18` | night 表面底色 |
+| `nightRaised` | `#1A2723` | night 次级层（sheet、input 等） |
+| `nightText` | `#F1E7D6` | night 主文字 |
+| `nightMuted` | `#ADA697` | night 次要文字、编号、元数据 |
+| `nightLine` | `#F1E7D6` 22%（`0x38`） | night 1px 细线 |
+| `paperBase` | `#E9DFD2` | paper 表面底色 |
+| `paperRaised` | `#F0E7DC` | paper 次级层 |
+| `paperText` | `#17221F` | paper 主文字 |
+| `paperMuted` | `#625D53` | paper 次要文字（4.97:1 on base） |
+| `paperLine` | `#17221F` 18%（`0x2E`） | paper 1px 细线 |
+| `signal` | `#C46A3C` | 两表面共用的唯一强调色 |
+| `signalInk` | night = `#C46A3C`；paper = `#974C25` | 小字号强调文字（≥4.5:1） |
+| `danger` | night = `#D08A76`；paper = `#9B4A3A` | 错误语义 |
+| `ivory` | `#F1E7D6` | 主 CTA / 播放键填充 |
+| `ink` | `#17221F` | 象牙底上的文字 |
+| `pine` | `#20362D` | Request 主按钮填充 |
+| `onPine` | `#F1E7D6` | pine 上的文字 |
 
-规则：大面积不使用信号橙；不用彩虹色区分标签；不要渐变发光。背景照片必须叠 40–65% 的夜色/纸色 scrim，保证正文对比度 ≥ 4.5:1。
+- 颜色只从 `RadioTokens` / `RadioPalette` 取；页面不得散落 hex（`radio_tokens.dart`）。
+- `design_system_test.dart` 断言：两表面 `text/base ≥ 7:1`，`muted/base`、`signalInk/base`、`danger/base ≥ 4.5:1`；`line` 带 alpha。
+- 信号状态必须同时有文字：状态点旁永远有状态词（§5.2）。不要只靠颜色。
 
 ### 2.2 字体
 
-| 角色 | 字体 | 字号 / 行高 | 用途 |
-| :--- | :--- | :--- | :--- |
-| `display.xl` | Noto Serif SC 400–500 | 48–56 / 1.08 | 歌曲名、点歌页大标题 |
-| `display.l` | Noto Serif SC 400–500 | 36–42 / 1.12 | 连麦页标题、歌单/曲库页标题 |
-| `title.m` | Noto Serif SC 400–500 | 22–26 / 1.35 | 分组标题、主播名 |
-| `body` | Noto Sans SC / Inter 400 | 14–15 / 1.6 | 正文、输入、列表 |
-| `caption` | Noto Sans SC / Inter 400 | 11–12 / 1.5 | 元数据、提示 |
-| `label` | Inter 500 | 10–11 / 1.4，字距 0.14–0.18em，全大写 | `NOW PLAYING`、`ON AIR`、`UP NEXT` |
-| `mono` | 数字使用等宽数字特性 | 11–12 | 时长、倒计时、编号 |
+字体族：`Noto Serif SC`（标题）、`Noto Sans SC`（正文 / 控件）、`Inter`（label / mono），由 `design_system/radio_fonts.dart` 与 `pubspec.yaml` 打包。
 
-标题使用中文宋体形成「印刷品」气质；正文和功能标签保持无衬线，避免满屏书法感。中文正文最少 14px，非关键说明 11px 以上。
+| Token（`RadioTypography`） | 字号 / 行高 | 字重 | 用途 |
+| :--- | :--- | :--- | :--- |
+| `displayXl` | 52 / 1.08 | 400 | Welcome hero |
+| `displayL` | 42 / 1.12 | 400 | 页 / 路由标题；On Air 曲名用 38 / 1.16 |
+| `titleM` | 24 / 1.35 | 500 | 结果标题、sheet 标题 |
+| `titleS` | 20 / 1.30 | 500 | 曲目行标题、Up next |
+| `body` | 15 / 1.60 | 400 | 正文、输入 |
+| `bodySmall` | 14 / 1.55 | 400 | 紧凑正文 |
+| `caption` | 12 / 1.50 | 400 | 元数据、提示 |
+| `label` | 11 / 1.40，字距 +1.76 | 500 | `RadioEyebrow` 大写小标（法律页） |
+| `mono` | 12 / 1.40，tabular | 400 | 时间、倒计时、`#trackNo` |
+| `button` | 15 / 1.20 | 500 | 主 CTA 文案 |
+| `brandItalic` | 15 / 1.50，serif italic | 400 | 品牌斜体句 |
+
+屏幕使用的覆盖值：Welcome hero 52 / 1.04；On Air 曲名 38 / 1.16；Request 与 Library 页头 34 / 1.14；gate 标题 34；sheet 标题 24–26；状态行 12.5；On Air 时间 12.5 mono；Library 计数 11.5 mono；tab 标签 14 / 1.2。
 
 ### 2.3 间距、形状、线
 
-- 8pt 基准网格：4 / 8 / 12 / 16 / 24 / 32 / 40 / 56。
-- 页面左右安全边距 24；标题区域上方 28–36；分组间距 28–36。
-- 圆角：除主 CTA 与圆形播放键以外，容器不加圆角；列表行不放在卡片内。
-- 1px 细线用于分组与列表分隔；禁止投影、毛玻璃、发光边框。
-- 线性图标 1.5px 描边，20–24px；可点击命中区至少 44×44。
-- 主按钮：56 高，全宽，象牙白底、墨色字；点歌页的「请她唱这一首」用深松绿底、浅色字。
-- 主播放键：64px 圆，暖白实心 + 黑色暂停符；未开始收听时为同尺寸 play 图标。
+- 8pt 标尺：`4 / 8 / 12 / 16 / 24 / 32 / 40 / 56`（`RadioSpacing`）。
+- 页面水平边距 24（`pageHorizontal`）；可滚动内容底部留 24–36；`maxContentWidth = 520`，On Air / Request / 法律页用 `Center` 居中限宽（Library 例外，见 §11）。
+- 顶栏高 56；底部 Tab 高 56 + 底部 safe inset；主按钮高 56；播放键 default 64（On Air 用 68）；最小点击区 44。
+- 圆角：容器保持方角；主 CTA 为全圆角胶囊（`stadium`）；播放键与静音键是圆形；进度条圆角 2；sheet 顶部拖拽条 36×3 圆角 2；Request 灵感 chip 圆角 4。没有卡片容器。
+- 线：1px 细线（hairline）分隔；图标 1.5px 描边（`RadioStroke`）；列表行底边为 `palette.line` 70% alpha。
+- 无 `elevation` / shadow / blur（sheet 遮罩除外：`Colors.black` 62%）。`splashFactory = NoSplash`。
 
 ### 2.4 动效
 
-- 页面切换：仅 180–240ms 的淡入/淡出；Tab 切换使用淡入 + 极小的向上位移（2px 以内）。
-- 在线信号点：2.8s 缓慢呼吸；声波线幅度慢速漂移（2.4–3.6s）；不弹跳、不旋转。
-- 进度推进和 ETA 文本每秒更新，数字采用 tabular figures，不产生横向抖动。
-- `MediaQuery.disableAnimations` 或系统 Reduce Motion 时禁用漂移和呼吸，仅保留静态状态。
+| Token | 时长 | 用途 |
+| :--- | :--- | :--- |
+| `signalPulse` | 2800 ms | `SignalDot` 呼吸（opacity 0.62→1，scale 0.82→0.99） |
+| `waveDrift` | 3200 ms | `SignalWave` 幅度 ±12% 慢漂移 |
+| `pageFade` | 220 ms | 法律页 push 的淡入淡出、surface 背景 `AnimatedSwitcher` |
+| `tabFade` | 200 ms | 保留 token（当前 Tab 无单独动画） |
 
-### 2.5 背景资产
+- 状态词切换 180 ms 的 `AnimatedSwitcher`。
+- `MediaQuery.disableAnimations`（Reduce Motion）为真时：淡入淡出时长归零、`SignalDot` / `SignalWave` 停住（不再重复动画）。应用层对 surface 切换 / 状态词 / 路由 fade 同样做了处理；`design_system_test.dart` 直接断言的是 dot / wave 的静止。
+- 时间数字用 tabular figures；进度由 250 ms ticker 驱动，但显示格式 `m:ss` 每秒才变。
+- 没有弹跳、旋转、粒子、自动滚动或假随机频谱。
 
-每屏使用静态、低饱和、低对比的氛围图，图片置于内容之后并叠 scrim：
+### 2.5 背景
 
-| 屏幕 | 背景母题 |
+`AtmosphereBackdrop` 叠层：纯色底 → 程序化 motif（CustomPaint）→ 可选图片 → 渐变 scrim → 内容。图片 `BoxFit.cover`，`ResizeImage(width: logicalWidth × dpr, allowUpscaling: false, ≤4096)`，对语义树排除；图片解码失败则只显示 motif（有 graceful fallback）。
+
+| 位置 | 图片 | motif | 生效 scrim |
+| :--- | :--- | :--- | :--- |
+| On Air / splash / welcome / gates | `assets/images/atmosphere_on_air.jpg` | `cityNight` | On Air 0.65；splash 0.65；welcome 0.65；gates 0.65 |
+| Request | `assets/images/atmosphere_paper.jpg` | `paperLeaves` | 0.52 |
+| Library | `assets/images/atmosphere_library.jpg` | `nightTrees` | 0.65 |
+| 法律页 | `assets/images/atmosphere_paper.jpg` | `paperLeaves` | 0.48 |
+
+调用处传 0.68 / 0.72 / 0.74 / 0.76 等值，但 `AtmosphereBackdrop` 统一 clamp 到 `40–65%`，上表是生效值。scrim 是竖向三段渐变（`opacity×0.82 / ×0.94 / ×1.12`，逐段 clamp 到 0.40–0.65）。`design_system_test.dart` 断言 scrim 每段 alpha ∈ [0.40, 0.65]。
+
+### 2.6 Now Playing artwork（系统媒体面，不是 App 内 UI）
+
+- 三张方形图：`assets/images/media_art_lamp.jpg`、`media_art_city.jpg`、`media_art_forest.jpg`。`selectMediaArtName(trackId)` 用 `h = (h*31 + codeUnit) & 0x7fffffff` 后 `% 3` 选定，同一 track 永远同一张。
+- `RadioAudioHandler.updateFromTimeline` 写 `MediaItem`：`id=trackId`、`album='Midnight FM'`、`title=曲名`、`artist='Midnight FM · On Air'` 或 `'Midnight FM · Backup'`、`displayTitle`、`displaySubtitle`、`displayDescription=caption`、`duration`、`isLive=true`、`extras {source, is_ai_generated}`。
+- 先发 artUri 为空的 item，再把图字节写入临时目录 `midnight_fm_<artName>.jpg` 并用 `file://` URI 更新（不使用 `android.resource://`）。图片加载中切歌时不得把旧图挂到新 track（有测试）。
+- 系统媒体控件只显示一个 play / pause；`seek`、`skipToNext`、`skipToPrevious` 为空实现，`systemActions` 为空。不允许在系统面显示 seek bar。
+
+## 3. 应用壳与导航
+
+```text
+LaunchRadioApp (theme = night, themeAnimationDuration = 0)
+└─ LaunchShell
+   ├─ splash | bootstrap error | maintenance gate | update gate | welcome gate
+   └─ main scaffold
+      ├─ backdrop (AnimatedSwitcher 220ms, keyed by RadioSurface)
+      ├─ SafeArea(bottom:false) → Column[ _LaunchTopBar(56), Expanded(IndexedStack) ]
+      └─ bottomNavigationBar: _LaunchTabBar(56 + bottom inset)
+```
+
+### 3.1 顶栏
+
+- 高 56；左 padding 24，右 12。左侧 `Midnight FM`（`titleS` / 20 / letterSpacing 0.2，`palette.text`）。
+- 右侧 44×44 的 `Icons.tune_rounded`（20px，text 90%）ink 点击；Semantics `button` + label `Settings`。整块导航只在主壳出现（gate / welcome 没有顶栏）。
+- 顶栏不随内容滚动。
+
+### 3.2 底部 Tab 栏
+
+- 高 56 + `MediaQuery.padding.bottom`；底色 `palette.base` 95%；顶部 1px `palette.line`。
+- 顺序固定：`On Air`、`Request`，`Library` 仅当 `library_browse.enabled` 时作为第三项出现。
+- 每项 `Expanded`；上方 4×4 选中点（`palette.signal`，未选中透明），间隔 7，下面 14px 标签（未选中 `palette.muted` / 400，选中 `palette.text` / 500，letterSpacing 0.3）。
+- Semantics：`button`、`selected`、`label` 为 tab 文案。
+- 无图标、无计数徽标。
+
+### 3.3 Tab 切换与表面
+
+- 默认 `On Air`。选择 Tab 会关闭输入焦点；不打断音频（状态在 provider 中）。每个 Tab 的内容第一次被访问后才构建，之后由 `IndexedStack` 保活（`_visited` 集合）。
+- `Request` Tab 永远是 Tab 之一，即使 `text_song_request.enabled == false`：页面显示不可用说明（§6）。
+- 当 `libraryAvailable == false`：Tab 列表去掉 Library；若当时选中 Library，`effectiveTab` 回退 `On Air`。`Library` 页面也不会构建 / 请求 `/v1/library`。
+- 表面：`Request` → `paper`；`On Air`、`Library` → `night`。切 Tab 时 backdrop 用 220ms 交叉淡入；状态栏图标随表面切换明暗；`Theme` 由 `RadioSurfaceScope` 提供相应 palette。
+
+### 3.4 覆盖层清单
+
+| 名称 | 入口 | 形态 | 关闭方式 |
+| :--- | :--- | :--- | :--- |
+| `On Air` More sheet | On Air 右下 `More options`（⋯） | modal bottom sheet，night | 点菜单项（执行后关闭）、点遮罩、系统返回 |
+| Sleep timer sheet | More sheet → `Sleep timer` | modal bottom sheet，night | 右上 `Close sleep timer`、遮罩 / 返回 |
+| Settings sheet | 顶栏 Settings | modal bottom sheet，night，max 92% 高 | `Close settings`、遮罩 / 返回 |
+| Report sheet | More sheet → `Report this track`；Library 行 overflow → `Report` | modal bottom sheet，night，max 90% 高 | `Close report`、成功后的 `Done`、遮罩 / 返回 |
+| Legal page | welcome / On Air footer / Request footer / Settings 的 Privacy Policy、Terms of Use | 全屏 push，paper，220ms fade | 左上 `Back` 或系统返回 |
+
+所有 modal sheet：`useSafeArea: true`、透明背景、遮罩 `Colors.black 62%`、容器 `palette.raised` + 顶部 1px `palette.line`、顶部 36×3 拖拽条（`palette.line`）。没有圆角。
+
+## 4. 门与 Welcome
+
+顺序（`launch_shell.dart`）：splash → bootstrap 错误 → maintenance → update → welcome → 主壳。维护 / 更新门由 `/v1/config` 的动态值驱动，可在使用中出现或消失；消失后不要求点击，自动恢复（`onGateCleared`）。
+
+### 4.1 Splash
+
+- night 背景（onAir 图，scrim 0.65）。中心：`Midnight FM`（36）、16px 细线 spinner（signal）、`Tuning in…`（caption，muted）。
+- 显示条件：welcome 确认态仍在读取，或 bootstrap 还在加载。不可交互。
+
+### 4.2 Bootstrap 错误
+
+- `_GateFrame`：night 背景；内容居中，宽度 ≤420，padding 28；顶部 `Midnight FM` 20（text 80%），间隔 52 后：
+  - `The signal is quiet.`（34 displayL）
+  - `We couldn't reach the station. Check your connection and try again.`（body）
+  - `Try again` PrimaryPillButton（宽 ≤240）
+
+### 4.3 Maintenance 门
+
+- `We're tuning the signal.`（34）
+- `message.trim()`；为空时显示 `The station is taking a short break.`；message 来自 flags.maintenance.message 或 bootstrap.maintenanceMessage。
+- `The station will be back on its own. No need to do anything.`
+- `Check again` 细下划线文字按钮（44 最小高）。
+
+### 4.4 Update 门
+
+- `A new version is on the air.`（34）
+- `Midnight FM {latestVersion} is ready. This version ({launchAppVersion}) is no longer supported — please update the app to keep listening.`
+- 仅当该平台（iOS / Android）的 store URL 存在且非空时显示 56 高 PrimaryPillButton `Update the app`（宽 ≤240）；**不得伪造商店链接**。
+- `Need help? {supportEmail}`（可点，`mailto:`；semantics `Email support at {email}`）。
+- `Check again` 文字按钮。
+- 进入条件：`compareLaunchVersions(launchAppVersion, minSupportedVersion) < 0`；`launchAppVersion = '1.0.0'`。
+
+### 4.5 Welcome 门
+
+night 背景（onAir，scrim 0.65），`SingleChildScrollView`，padding 28 / 28 / 28 / 24，最小高度 = 可用高度 −52。自上而下：
+
+| 顺序 | 文案 | 样式 |
+| :--- | :--- | :--- |
+| 1 | `Midnight FM` | displayXl 52 / 1.04，letterSpacing −0.8 |
+| 2 | `A late-night station for the quiet hours. Songs for the long way home.` | body 16 / 1.65，text 80% |
+| 3 | `AI-generated music` | caption 12.5，text 62% |
+| 4 | `Start listening` | 全宽 PrimaryPillButton（ivory），无复选框，立刻可点 |
+| 5 | `No account needed · No name or email required` | caption 12 居中，muted |
+| 6 | `Privacy Policy` · `Terms of Use` | 下划线 caption 11.5，垂直 padding 8（没有 44 最小高度约束） |
+| 7 | `18+ only` | caption 11.5，muted（只是页脚说明，不是门槛） |
+
+- **没有** `I'm 18 or older.` 复选框或任何年龄确认控件。一次点击 `Start listening` 立刻 `controller.start()`，并记住已通过 welcome（`ai_radio_launch_welcome_confirmed_v1`，best-effort）。
+- 已确认过的后续启动：通过门后主壳自动 `start()`（不再要求点击）。
+- Welcome 上的法律链接打开法律页；返回后仍在 welcome。
+
+## 5. On Air
+
+`LaunchOnAirView`：单个 `SingleChildScrollView`，padding `(24, 4, 24, 28)`，`Center` + `maxWidth 520`。
+
+### 5.1 结构（自上而下）
+
+| 顺序 | 区块 | 内容 / 文案 | 说明 |
+| :--- | :--- | :--- | :--- |
+| 1 | 状态行 | 7px `SignalDot` + 状态词 | 见 §5.2；dot 的 semanticLabel 是 `Station status: {label}`，旁边另有可见文字 |
+| 2 | 暂停提示 | `Play rejoins the live station.` | 仅 `phase == paused` 时显示（caption 12，muted） |
+| 3 | fallback 通知 | `Live stream unavailable — playing our backup playlist. We'll switch back automatically.` | 仅 `hasTrack && isFallback`；caption 12，1.55 |
+| 4 | 错误 / 加载 / 曲目主体 | 见 §5.5 / §5.6 | `isError` 优先；否则无曲目 → 加载；否则曲目主体 |
+| 4a | 曲名行 | 曲名（displayL 38 / 1.16，≤3 行 ellipsis） + 右侧 heart 与 share | heart 是 `LineIconButton`（heart，44）；share 是 `IconButton`（ios_share，20） |
+| 4b | 字幕 | caption 字段，body 15，text 78%，≤3 行 | 空则省略 |
+| 4c | AI 标注 | `AI-generated music` | caption 12，muted 86% |
+| 4d | 声波 | `SignalWave(height: 46)`，text 70%，progress signal | 纯装饰，`ExcludeSemantics` |
+| 4e | 进度 | 4px `LinearProgressIndicator` | 外层 Semantics `Live progress`，value `m:ss of m:ss` |
+| 4f | 时间 | 左当前 `m:ss`（12.5 mono），右总长 `m:ss`（muted） | padding-top 8 |
+| 4g | 控件排 | 左 mute 44 圆 · 中 PlayPause 68 · 右 More 44 | §5.3 |
+| 4h | 睡眠倒计时 | 床图标 16 + `Sleep timer · mm:ss` + 右侧 `Cancel` | 仅计时中；取消立即清计时 |
+| 4i | Up next | 1px 线 + `Up next` + 下一首标题（18 titleS，≤2 行） | 仅 `nextTitle` 非空；**纯文字，不可点** |
+| 4j | 页脚 | 1px 线 + `Privacy Policy` · `Terms of Use` | 44 高点击带，下划线 caption 11.5 |
+
+### 5.2 状态行与状态词
+
+`_statusLabel(state)` 的结果就是可见文本；`SignalDot` 的颜色 / 动画也随之变化。
+
+| `TimelinePhase` | 状态词 | dot 颜色 | dot 动画 |
+| :--- | :--- | :--- | :--- |
+| `idle` / `loading` / `buffering` | `Tuning in…` | muted | 否 |
+| `playing`（live） | `Live` | signal | 是 |
+| `playing`（fallback 来源）/ `fallback` | `Backup playlist` | signal | 是 |
+| `reconnecting` | `Reconnecting…` | muted | 否 |
+| `paused` | `Paused` | muted | 否 |
+| `error` | `Off air` | danger | 否 |
+
+- 同时只显示一个状态词。`Paused` 时下面必有 `Play rejoins the live station.`。
+- 不使用 `FALLBACK` / `LIVE` 等大写标签。
+
+### 5.3 控件
+
+| 位置 | 控件 | 行为 | 语义 |
+| :--- | :--- | :--- | :--- |
+| 左 | 静音 44 圆形（`raised` 55% 填充、line 描边） | `toggleMute()`；icon `volume_up_rounded` / `volume_off_rounded`（20） | `Mute audio` / `Unmute audio` |
+| 中 | `PlayPauseButton` 68 | `isPlaying` → `pause()`；`paused` → `resume()`；`error` → `retry()`。`isBusy` 时显示 ink 细 ring 并禁用 | label `Pause` / `Play`；`enabled` 显示 |
+| 右 | More ⋯ 44 | 打开 More sheet | `More options` |
+| 标题右 | heart（`LineIconButton`，isToggle） | 当前 track 加入 / 移出 Liked | `Save to Liked` / `Remove from Liked`，toggled |
+| 标题右 | share（图标 20） | 系统分享当前曲目；进行中禁用 | `Share track` |
+
+- **没有** 下一首 / skip 按钮；**没有** 进度 seek（没有 `Slider`，无手势）；**没有** 音量滑杆（只有 mute）。
+- `isBusy` 包含 loading / buffering / reconnecting。busy 时 Play 键 disabled（loading ring），但曲目区仍保留。
+- `isPlaying` 包含 `fallback` phase。
+
+### 5.4 只读进度
+
+```text
+Semantics(label: 'Live progress', value: '0:58 of 3:20')
+  └ ExcludeSemantics → 4px LinearProgressIndicator（value = position/duration）
+SignalWave → ExcludeSemantics（装饰）
+左侧 Text 当前时间；右侧 Text 总时长（formatTimelineTime）
+```
+
+- `value` 为 `'{formatTimelineTime(safePositionSec)} of {formatTimelineTime(durationSec)}'`。
+- 位置 clamp 到 `[0, durationSec]`；`durationSec <= 0` 时显示 0:00 / 0:00。
+- 没有点击、拖动、长按处理。`launch_shell_test.dart` 断言点击进度条不会触发 seek 且 phase 不变；并断言画面没有 `Slider`。
+
+### 5.5 错误态
+
+`isError` 时替换曲目主体（状态行仍在上方并显示 `Off air`）：
+
+1. `The signal is quiet.`（34 displayL）
+2. `state.errorMessage`，缺省为 `We couldn't reach the station. We'll try again shortly.`（body，text 78%，1.6）
+3. `Trying again on its own.`（caption，muted）
+4. `Try again`（下划线 caption 12.5，44 高）→ `controller.retry()`
+
+- 错误期间没有 PlayPause / heart / share。
+- 错误状态由 15 秒轮询自动 `retry()`；`Try again` 只是立即触发。
+- 服务器 gate 文案：maintenance → `The station is taking a short break. We'll try again shortly.`；playback / feature disabled → `Playback is paused for a moment. We'll try again shortly.`
+- 其它错误消息见 `timeline_controller.dart`（例如 reconnect 失败 `Couldn't rejoin the live station. Check your connection and try again.`）。
+
+### 5.6 加载态（无曲目）
+
+`!isError && !hasTrack` 时：上 padding 54，居中显示 `SignalWave(progress: 0.12, height: 46, width: 190, showProgressDot: true)`、20px spinner、`Tuning in…`（bodySmall，muted）。没有标题、控件或虚假进度。
+
+### 5.7 On Air More sheet
+
+菜单项（最小高 54，左 icon 19 muted，间隔 14，body 文案，24 水平 padding）：
+
+| 顺序 | 文案 | 条件 |
+| :--- | :--- | :--- |
+| 1 | `Share this track` | 始终 |
+| 2 | `Sleep timer` | 始终 |
+| 3 | `Report this track` | 仅 `report_button.enabled` 且有 onReport |
+
+选择后 sheet 关闭：1 → 分享当前曲目；2 → 打开 Sleep timer sheet；3 → 打开 Report sheet。
+
+## 6. Request
+
+`LaunchRequestView`：`SingleChildScrollView`，padding `(24, 6, 24, 32)`，`Center` + maxWidth 520。paper 表面。
+
+### 6.1 结构
+
+| 顺序 | 区块 | 文案 / 内容 |
+| :--- | :--- | :--- |
+| 1 | 页头 | `Request a song`（34 displayL 1.14）；说明 `Tell us what you want to hear in the quiet hours. A feeling, a scene, a line — we'll find it a place on the air.`（body 15，82%，1.6） |
+| 2 | 可用时：输入 | 容器 `raised` 86% + line 边框，padding `(16,12,16,4)`；多行 TextField（min 3 / max 4 行），提示 `A slow song for a rainy drive home…`；`maxLength: 300`，右下计数器；`textCapitalization.sentences`；cursor signal；提交中 disabled |
+| 3 | 灵感 | Wrap 间隔 18 / 0；3 个下划线 caption 12.5，各 44 高：`Sunlit acoustic folk` → `Morning sunlight acoustic indie folk`；`Rainy lo-fi` → `Rainy midnight lo-fi for studying`；`Coming home` → `A warm song about coming home`。点击会**替换**输入并把光标放到末尾。Semantics `Try idea: {label}` |
+| 4 | 主按钮 | `Send request`；loading `Sending request…`；pine 填充、全宽、56 高。空 / 全空白 / >300 / 提交中 disabled |
+| 5 | 错误卡 | 见 §6.3 |
+| 6 | 结果卡 | 见 §6.4 |
+| 7 | 页脚 | 26 gap → 1px 线 → 10 → `AI-generated music` → (可选) `Privacy Policy` · `Terms of Use` |
+
+当 `text_song_request.enabled == false`：显示标题、说明、然后直接显示不可用块（没有输入 / 灵感 / 按钮 / 结果）：
+
+- `Requests aren't available right now.`（titleM 24）
+- `Keep listening — the station is still on air. Check back a little later.`（bodySmall 14，82%，1.6）
+- 页脚仍然显示（AI 标注、法律链接）。
+
+### 6.2 交互约束
+
+- 输入 trim 后 1–300 字符才能提交；`LengthLimitingTextInputFormatter(300)` 与 `maxLength` 双重限制。
+- 提交时收起键盘、停掉轮询、清空旧结果；提交中 `_submitting` 锁。
+- 提交成功后输入内容不清空（`_submittedPrompt` 记录已提交文本）；用户改字后清掉错误并重置 idempotency key。
+- 首个子提交才创建 guest session（`POST /v1/session`）；每条新请求新 `Idempotency-Key`；可重试错误沿用同一个 key；401 时刷新 token 后重试一次。
+- `queued` 结果每 9 秒 GET `/v1/requests/:id` 轮询，最多 120 次；状态变 `scheduled` / `completed` / `failed` 或 outcome 非 queued 时停止。轮询中显示 12px spinner + `Updating automatically`。
+- 没有队列管理页、没有取消请求、没有 `等新歌` / `先听旧曲` 选择。
+
+### 6.3 错误卡
+
+容器：signal 7% 底、danger 45% 边框、padding `(14,12,14,10)`。顺序：error_outline 16 图标 + `Request not sent`（caption，danger，500）→ 正文（bodySmall，text 86%）→ 若 retryable，`Try again` 下划线按钮（44 高）。
+
+错误文案映射（`_requestErrorCopy`）：
+
+| 条件 | 文案 |
 | :--- | :--- |
-| 直播 | 深夜城市轮廓 / 屋顶天空，底部暗 |
-| 点歌 | 暖纸上的叶影或窗影，光照柔和 |
-| 连麦 | 暗色室内 / 窗边，温暖小面积灯光 |
-| 歌单 | 暖纸 + 细浅叶影 |
-| 曲库 | 夜色树影 / 城市偏暗背景 |
+| 网络 | `Couldn't reach the station. Check your connection and try again.` |
+| `CONTENT_FILTERED` / `INVALID_PROMPT` / HTTP 422 | `That request was blocked by our content rules. Try different words.` |
+| 限流（`isRateLimited` / `IP_RATE_LIMITED` / `TOKEN_TEXT_QUOTA_EXHAUSTED` / `SESSION_RATE_LIMITED`） | `This connection has reached its limit for today. Please try again tomorrow.` |
+| feature disabled / 403 | `Requests aren't available right now. Please try again later.` |
+| maintenance / 503 | `The station is taking a short break. Please try again soon.` |
+| unauthorized | `Something went wrong on our side. Please try again.` |
+| 其它 API 错误 | `The station had trouble with that request. Please try again.` |
+| 未预期异常 | `Couldn't reach the station. Check your connection and try again.` |
 
-素材必须为自有、已授权或原创生成并存入 `assets/images/`，不直接截取设计参考图。当前资产：`atmosphere_on_air.jpg`（直播）、`atmosphere_paper.jpg`（点歌 / 歌单）、`atmosphere_live.jpg`（连麦）、`atmosphere_library.jpg`（曲库）。图片来源与许可见 [`app/ASSETS.md`](../../app/ASSETS.md)。图片由 `AtmosphereBackdrop` 加载，叠 40–65% scrim，并按屏幕宽度解码。
+可重试：网络、HTTP ≥500、unauthorized。不可重试错误会重置 idempotency key。
 
-曲库行元数据在 393 宽下采用两行：第一行 `#104 · 城市民谣 · 02:00`，第二行 `播过 3 次 · 随时可播`；点歌标题固定为「把此刻，\n说成一首歌。」、输入占位在逗号后换行，避免中文孤字。视觉基线见 `app/test/visual/goldens/`。
+### 6.4 结果卡
 
-## 3. 屏幕规格
+结果卡顶部 1px 线、padding-top 20。标题（`requestResultOutcome`）26 titleM：
 
-### 3.1 屏幕 01 · 直播
+| outcome | 条件 | 标题 |
+| :--- | :--- | :--- |
+| `library_match` | degraded | `A library pick for now.` |
+| `library_match` | 非 degraded，`effectiveQueuePosition == 1` | `You're next.` |
+| `library_match` | 其它 | `You're in line.` |
+| `queued` | request.status 为 scheduled / completed | `Your song is on the way.` |
+| `queued` | 其它 | `Your song is in the studio.` |
+| `no_match` | — | `No match for that one yet.` |
 
-自上而下：
+`library_match` 细节：degraded 原因文案 →（若有 track）曲名 20 + caption ≤3 行 → 时间文案 →（若有 track）`Share this track` 下划线。
 
-1. 顶部：左侧 `MIDNIGHT FM`（label，暖灰），右侧橙色小点 + `ON AIR` + 小号 `1,284 人在听`（真实 listener_count）。
-2. `此刻在播`（label），下面 44–56px 宋体大标题（如「雨夜 / 末班车」，最多两行），下一行 `城市民谣 · 轻柔女声 · 2:00`；曲目号 `#104` 作为更淡的前置，不做 pill。
-3. 中间是 `SignalWave` 声波线（约 260×54，1px 不连续高低竖线 / 连续细线）与橙色进度点；下面左 `01:23`、右 `02:00`（或实际数据）。
-4. 控制排：左 `收藏`（心形细线，active 时 signal 色），中 64px 圆形暂停/播放键，右 `下一首`（skip 细线）。键下文字 11px。
-5. 1px 细线后：细线圆环「暖」头像 + `AI 主播 · 暖暖` + 橙点 + `正在播报`（dj_state 映射）；下一行宋体字幕（如「给还没熄灯的窗，一首歌的时间。」）；右侧 `连麦` 细描边小胶囊，含麦克风线图标。
-6. 底部 `UP NEXT` 标签 + 下一首曲名/时长；另一行更淡 `正在成形 1 首 · 约 0:42`（没有生成队列就不显示）。
-7. 底部四标签导航：`直播 / 点歌 / 歌单 / 曲库`，`直播` 为选中状态。
+`queued` 细节：正文按 status：
+- failed → `That one didn't come together. Try another idea.`
+- scheduled / completed → `It's ready — here's where it lands in the show.`
+- 其它 → `We'll add it to the show as soon as it's ready.`
+然后：track 标题（若有）→ Wrap：状态标签 + 时序文案；轮询中 `Updating automatically` 行。
 
-**状态补充**：
-- 本机未开始收听：中央控制为 play 图标，播放器下方 `开始收听` 11px；收听中才是暂停图标。
-- 全局 `playback_state == paused`：显示「电台小憩中」和允许恢复的视觉；`dj_holding`：显示「暖暖正在守麦」，不显示空标题。
-- 尚无 `current_track`：以 `此刻无歌` 或「电波正在调频」的极简空态代替标题与声波，保留主播区。
-- 连接中 / 重连：在顶部状态点旁显示极淡的 `连接中` 或 `正在接回电波`；不清空当前界面内容。
+状态标签：queued → `In the studio`；generating → `Being made`；scheduled / completed → `On the way`；failed → `Couldn't be made`；缺省 → `In the studio`。
 
-### 3.2 屏幕 02 · 点歌
+`no_match` 细节：`Try a mood, a genre, or an instrument — or rephrase it.`；若有 `similarTracks`：小标 `Closest on the shelf`（caption 12 muted）+ `These real tracks are near your idea. Request one directly.` + 候选行（每条上 1px 线、曲名 18、caption ≤2 行、右侧 `Request` / busy `Requesting…`，44 高，Semantics `Request {title}`）。候选错误以 danger bodySmall 显示。点击候选走 `POST /v1/requests {track_id}` 并把结果替换成新 outcome。
 
-- 暖纸背景；顶部左侧小返回箭头 + `点歌`（底部 Tab 保留，返回箭头可不显示）。
-- 44px 宋体大标题「把此刻，\n说成一首歌。」：在逗号后固定换行，避免 393 宽下出现孤字。
-- 无边框多行输入区，底部 1px 细线；已输入文案 20–22px 无衬线，如「雨夜里的城市民谣，轻柔女声，三分半左右」；末尾光标 signal 色。占位文案为两行：`写下一个场景、一种声音，\n或一句心事…`。
-- 下方一行 `更多定制　人声 · 语言 · 时长 · 歌词` + 细线加号；点击在页面内展开：人声风格（文本）、语言（中文/英文/日文/纯音乐）、时长（30–300s 步进 15，默认 210s）、歌词（多行）。展开后主按钮仍固定于底部。
-- 灵感区标签 `从这些声音开始`，下面四个纯文字（细线分行）：`雨夜城市民谣`、`深夜 Lo-Fi`、`80 年代合成器流行`、`温柔木吉他`；点击填入或补全输入。
-- 底部主按钮 `请她唱这一首`；按钮上方 11px 提示 `AI 主播暖暖会据此生成歌曲；点歌内容会显示在公开歌单中，请勿填写敏感信息。`；按钮下方提示 `成形之前，可等新歌，也可先听旧曲`。
-- 提交后：底部按钮上方出现简洁结果行，如 `已排第 2 位 · 约 2:10`，以及两个文字选项 `等新歌`（选中 signal 下划线）/ `先听旧曲`；已返回的缓存命中显示 `曲库里已有这一首，已为你排入`（保持克制，不用大弹窗）。
-- 点歌校验、提交中、失败：保持输入内容；失败在按钮上方用 12px 一行提示，不使用大红色 toast。
+时序文案（`_timingCopy`）：
 
-### 3.3 屏幕 03 · 连麦
-
-- 全屏，无底部导航，深色室内照片 + 暗 scrim。左上 44px 点击区的细线 `×`。
-- 顶部居中：空闲时为橙点 + `AI 主播 暖暖`；连麦中为橙点 + `与暖暖同频 · 01:24`。
-- 中央：1px 同心声波圆环（2–3 圈）+ 细线圆内的「暖」；标题为 `AI 主播 暖暖`；状态 `正在听你说`（或 `正在说话` / `正在想下一句`）。不要发光球、头像插画或色块。
-- 下方宋体字幕：`夜色还长，你慢慢说。`（或最新 transcript）。
-- 未连麦时，底部按钮上方显示 11px 说明 `连麦语音仅用于本次对话，请勿提供敏感信息。`
-- 底部上方：细线麦克风图标 + `话筒 80%`（点击打开一个细线滑杆，可调 0–200%）。
-- 底部中央：64px 细线圆，内有暖白方块停止符；下方 `结束连麦 · 01:24`（倒计时来自租约 expires_at）。连麦中无字幕时显示 `正在等待你的声音…`，空闲时显示 `夜色还长，你慢慢说。`。
-- 连麦排队/占用：显示「另一个听众正在连麦」的单一状态，按钮禁用。权限被拒：展示说明与重试，不重复弹系统弹窗。
-
-### 3.4 屏幕 04 · 歌单
-
-- 暖纸背景。页头：`今晚的节目单`（label）+ 42px 宋体 `歌单`；副信息 `将响起 2 首 · 正在成形 1 首`。
-- 第一组 `将响起`：两行编号列表（`01`、`02`，等宽数字），曲名和元数据 `城市民谣 / 经典回放 · 2:00`；1px 细线分隔。
-- 第二组 `正在成形`：一行 prompt（最多 2 行省略）；`第 1 位 · 约 0:42`；极细 signal 进行线；可切换 `等新歌` / `先听旧曲`，仅当前 `client_session_id` 的请求显示这两个操作；右侧 `取消` 仅本人 queued 请求可用。
-- 队列为空：篇幅力学相同，只显示一句 `下一首还没定，点一首歌吧。`。
-- 底部导航 `歌单` 选中。
-
-### 3.5 屏幕 05 · 曲库
-
-- 夜色背景。页头：`电台曲库`（label）+ 42px 宋体 `曲库`，右上或标题右侧信号橙小号数字 `100`（动态的 available 数量）。
-- 底部细线搜索输入：放大镜线图标 + `搜索歌名或风格`；下方筛选纯文字 `全部 / 随时可播 / 已归档`，选中项下方 signal 短线。
-- 列表行（高约 72px，1px 细线，无缩略图）：标题 `雨夜末班车`；元数据 `#104 · 城市民谣 · 2:00 · 播过 3 次 · 随时可播`；右侧细线 pin 图标与播放三角图标。`audio_status == evicted` 的行文字更淡，右侧为 signal 小字 `重新制作`。已 pin 行的 pin 图标为 signal 色。
-- 列表分页滚动，接近底部自动加载下一页；使用 `CustomScrollView` / `SliverList`，不要一次性构建 100 个重量级项。
-- 底部导航 `曲库` 选中。
-- 空结果：`没有找到这一段声音。` 并保留搜索框与筛选，不显示空卡片。
-
-### 3.6 设计系统样张（不进入 App 路由）
-
-深松绿、暖纸、暖灰、赭橙、象牙白五个色点；`MIDNIGHT FM` wordmark；衬线斜体品牌句；细声波线；64px 播放圆钮。
-
-## 4. 文案定稿
-
-文案遵循「功能语义清楚、情绪表达克制」。功能文案禁止诗化到无法操作；情绪文案避免万能客套与网络化口吻。
-
-| 使用位置 | 定稿 |
+| 情况 | 文案 |
 | :--- | :--- |
-| 点歌大标题 | 把此刻，\n说成一首歌。 |
-| 点歌输入占位 | 写下一个场景、一种声音，\n或一句心事… |
-| 点歌公开提示 | AI 主播暖暖会据此生成歌曲；点歌内容会显示在公开歌单中，请勿填写敏感信息。 |
-| 点歌灵感标签 | 从这些声音开始 |
-| 点歌主按钮 | 请她唱这一首 |
-| 点歌结果提示 | 成形之前，可等新歌，也可先听旧曲 |
-| 直播字幕示例 | 给还没熄灯的窗，一首歌的时间。 |
-| 连麦字幕示例 | 夜色还长，你慢慢说。 |
-| 直播主播标识 | AI 主播 · 暖暖 |
-| 连麦空闲顶栏 | AI 主播 暖暖 |
-| 连麦顶栏（已连麦） | 与暖暖同频 · 01:24 |
-| 连麦隐私说明 | 连麦语音仅用于本次对话，请勿提供敏感信息。 |
-| 歌单页眉 | 今晚的节目单 / 歌单 |
-| 队列分组 | 将响起 / 正在成形 |
-| 直播主屏标签 | 此刻在播 |
-| 空歌单 | 下一首还没定，点一首歌吧。 |
-| 曲库空结果 | 没有找到这一段声音。 |
-| 收藏成功 | 已收藏，不会被自动清理。 |
-| 取消收藏 | 已取消收藏。 |
-| 重连中 | 正在接回电波… |
-| 操作过频 | 操作太频繁，请稍后再试。 |
-| 连麦结束 | 本次连麦已结束。 |
-| 连麦麦位占用 | 另一个听众正在连麦 |
-| 未知错误 | 电波暂时走远了，稍后再试。 |
+| position == 1 | `Plays right after this song.` / `Plays right after this song — about {eta}.` |
+| position > 1 | `#{n} in line.` / `#{n} in line · about {eta}.` |
+| 无 position、有 eta | `About {eta} from now.` |
+| 其它 | `Later in the show.` |
 
-功能性按钮与筛选保留明确词汇：`收藏`、`下一首`、`连麦`、`等新歌`、`先听旧曲`、`取消`、`重新制作`、`随时可播`、`已归档`、`结束连麦`。
+`_queueSummary` 用于 queued：`Next in line` 或 `#{n} in line` + `about {eta}` 用 ` · ` 连接；空则 `Later in the show`。`_humanEta`：<60 → `N second(s)`；<3600 → 四舍五入到分钟、clamp 1–59 → `N min`；否则 `N hr` 或 `N hr M min`。
 
-## 5. 无障碍与适配
+degraded 原因文案：
 
-- 文本对比度：主文字 ≥ 7:1，次级 ≥ 4.5:1；信号橙用于状态点时同时配文字或形状。
-- 所有图标按钮有 Semantics label 与 tooltip；命中区 ≥ 44×44。声波线 `ExcludeSemantics`，其含义由进度文本承载。
-- 系统 textScaler 放大不超过 1.3 时不清空主要信息；大标题可换行或缩到 42px。
-- 横屏 v1 不优化；锁定竖屏；平板时内容限宽 520 并居中。
-- 背景图不参与动效；无音频自动播放以外的自动行为。
-- 深色 / 浅色系统主题不切换品牌外观：五个屏幕固定使用夜色 / 暖纸两套表面角色。
+| disabledReason | 文案 |
+| :--- | :--- |
+| `TOKEN_QUOTA_EXHAUSTED` / `TOKEN_TEXT_QUOTA_EXHAUSTED` / `GLOBAL_QUOTA_EXHAUSTED` | `You've reached today's limit for new songs, so we've queued a library pick instead.` |
+| `ACTIVE_GENERATION_EXISTS` | `You already have a song in the studio. Here's a library pick in the meantime.` |
+| `QUEUE_FULL` | `The studio is busy right now, so we've queued a library pick instead.` |
+| `LIVE_GENERATION_DISABLED` / `KILL_SWITCH_FORCE_LIBRARY_ONLY` / `KILL_SWITCH_STOP_ALL_AI_GENERATION` / `WORKER_OFFLINE` / `FEATURE_DISABLED` / 其它 | `New songs aren't being made right now, so we picked the closest match from the library.` |
+
+若有 `result.track`（最多 1 条），结果卡最后显示 `Share this track`（44 高，下划线，Semantics `Share {title}`）。
+
+## 7. Library
+
+`LaunchLibraryView`：Column；顶部标题区 padding `(24,6,24,0)`；下面是 `Expanded` 的列表（Songbook 可下拉刷新）。night 表面。
+
+### 7.1 结构
+
+1. `The songbook.`（34 displayL 1.14）
+2. `Every song here is made with AI.`（bodySmall 14，74%，1.55）
+3. 子 Tab 行：`Songbook` · `Liked {n}` · `Recent {n}`（3 个按钮，44 最小高，selected 下划线 1.5 signal；13px，选中 text 500）
+4. 若 Songbook：搜索框 48 高（search 图标 18 + hint `Search titles, moods, or tags` + 非空时 `Clear search` 44 按钮）→ 计数字（mono 11.5 muted）
+5. 若 Liked / Recent：`{n} liked · saved on this device only` / `{n} recent · saved on this device only`（mono 11.5 muted）
+6. 列表区域
+
+计数文案：`Loading the songbook…`（首次加载）；空查询 → `{total} songs in rotation`；有查询 → `{total} songs found`；`1 song` 单数。请求刷新中且有旧条目 → 计数字右 12px spinner。
+
+### 7.2 曲目行（`_LibraryRow`）
+
+- 每条：padding 上下 16，底 1px 线（line 70%）。
+- 左：`#{trackNo}`（mono 11，muted，与标题顶对齐）。
+- 中：曲名（titleS 20，≤2 行 ellipsis）→ caption（bodySmall 14，73%，≤2 行）→ 元数据（caption 11.5，muted）：`{m:ss}  ·  {voice}`（voice 无效时只有时长）。`_humanizeVoice` 将 `vocal_style` 归一化为 `… voice`；含 `ace` / `music` / 非 ASCII 或长度不足 3 时省略。
+- 操作行（下方）：左 `Request`（44 高，12.5，signalInk；busy 变 `Requesting…` muted 并禁用；`text_song_request.enabled` 为 false 时禁用 / 置灰）；右 44 高 heart（active = signal）；最右 44 高 ⋯（仅 `report_button.enabled` 时出现），PopupMenu 内唯一项 `Report`。
+- 行内反馈：成功 `Requested …` caption 12；失败 danger caption 12。
+- heart 语义：toggled，label `Save {title} to Liked` / `Remove {title} from Liked`；request 语义 `Request {title}`；overflow tooltip `More options for {title}`。
+- 没有缩略图；没有播放按钮；没有试听；没有 pin / regenerate / 归档筛选。
+
+### 7.3 Songbook 列表状态
+
+| 状态 | 呈现 |
+| :--- | :--- |
+| 首次加载（`_loading && _items.isEmpty`） | 240 高居中：22 spinner + `Loading the songbook…`（bodySmall muted） |
+| 加载失败（`_error != null && _items.isEmpty`） | 左对齐：`We couldn't open the library.`（26 titleM）+ 错误文案 + 56 高内 `Try again` PrimaryPill（宽 ≤200，height 48） |
+| 空结果（`_items.isEmpty`） | 180×48 `SignalWave` → `Nothing on this shelf yet.` →（无查询）`Nothing in the songbook yet. Check back soon.` /（有查询）`No songs match “{q}”. Try a mood, a title, or clear the search.` → 有查询时 `Clear search` 文字按钮 |
+| 有数据 | ListView，padding `(24,4,24,36)`；底部 footer：加载中 spinner 18；失败 `Couldn't load more · Try again`；不到 total `Load more tracks`；否则 8 高 |
+
+错误文案：network → `Couldn't reach the station. Check your connection and try again.`；flag / 403 → `The songbook is closed for now. Please check back soon.`；maintenance / 503 → `The station is taking a short break. Please try again soon.`；其它 → `The library couldn't be loaded. Please try again.`。
+
+分页：每页 30（`_pageSize`）；滚动到距底 260px 内且 `_items.length < _total` 时自动加载下一页；新查询把 generation 加一以丢弃过期响应；搜索去抖 320ms；提交搜索立刻加载；`RefreshIndicator` 可下拉刷新（`palette.signal` / `raised` 底、displacement 24）。
+
+### 7.4 Liked / Recent
+
+- 与 Songbook 用同一行组件；数据来自 `localLibraryControllerProvider`（SharedPreferences，`ai_radio_local_favourites_v1` / `ai_radio_local_recent_v1`）。
+- Liked 空：`No liked songs yet.` + `Tap the heart on a track to save it on this device.`
+- Recent 空：`Nothing played yet.` + `Tracks show up here after they start playing. Saved on this device only.`
+- Recent 在曲目实际播放满 `5 秒` 后记录，按 id 去重，最新在前，最多 20 条；Liked 无上限。两处都只在设备上。
+- 本地行由 `SavedTrack.toLibraryTrack()` 还原：没有 `trackNo` 时显示 `#0`，没有 `vocalStyle`（元数据只有时长）——这是 lean-launch 实现边界，不是设计功能。
+- 初次读取完成前本地列表按空列表渲染（无独立 loading 态）。
+
+## 8. Sheets 与法律页
+
+### 8.1 Sleep timer sheet
+
+- padding `(24,10,24,24)`，max 80% 高，可滚动。标题 `Sleep timer`（24），右 `Close sleep timer` 44。
+- 说明：`The sound fades out over the last 30 seconds, then pauses. Press play again to rejoin the live station.`（bodySmall，82%，1.6）
+- 计时中：边框盒 → `Sleep in mm:ss`（body，tabular）+ `Cancel timer` 44 按钮（signalInk 下划线）。
+- 选项行（min 52，底 1px line 55%）：`15 minutes`、`30 minutes`、`60 minutes`；Semantics `Sleep timer {label}`。`kDebugMode` 还显示 `45 seconds (debug)`（release 不显示）。
+- 选项 **不会** 关闭 sheet；选择后 `setSleepTimer(Duration)` 立即开始倒计时。
+- 打开 sheet 不会启动 / 停止播放。到点后状态为 `Paused`（见 UX §8）。
+
+### 8.2 Settings sheet
+
+- max 92% 高，可滚动，padding `(24,10,24,28)`。标题 `Settings`（26），右 `Close settings` 44。
+- AI 说明（`settingsAiDisclosure`，body 15 / 1.65，84%）：`Every song you hear is created with artificial intelligence. It may surprise you or be inaccurate — enjoy it as entertainment.`
+- 线 → `Privacy Policy` / `Terms of Use` 两行（≥52 高，body，右 chevron 20）→ `Support`（caption 11.5）+ 邮箱正文（体下划线，`mailto:`）→ 24 gap → `Version 1.0.0 (1)`（caption 12 muted，来自 `launchAppVersion` 与硬编码 `(1)`）。
+- 只有以上内容。**没有** feature flags、诊断、resync、TTL / RTT、账号、登出、语言或音量设置。
+
+### 8.3 Report sheet
+
+- padding `(24,10,24,24)`；随键盘 inset 上推；max 90% 高。标题固定 `Report this track`（24），右 `Close report` 44。
+- 主体：`Reporting: {subjectLabel}` prefix → `Reason` 小标 → 6 个单选行（每行 min 48，圆点 22，选择后 signal 内点 + 勾 16，选中 500）→ `Details (optional)` → 多行输入（max 1000，hint `Tell us what's wrong — including if this imitates a real artist or person.`）→ 错误文本（若有）→ `Submit report`（loading `Sending report…`）→ `Reports help us keep the station safe.`
+- 6 个原因（code → label）：`copyright` → `Copyright infringement`；`sexual_content` → `Sexual content`；`hate_harassment` → `Hate or harassment`；`violence` → `Violence or threats`；`misinformation` → `Misinformation`；`other` → `Something else`。**没有预选**；未选时 Submit disabled。
+- 错误：网络 → `Couldn't reach the station. Check your connection and try again.`；限流 → `Too many reports from this connection today. Please try again tomorrow.`；其它 → `We couldn't send your report. Please try again.`
+- 成功：`Thanks — we'll take a look.`（titleM）+ `If it breaks our rules, we'll remove it from the station.` + `Ref. {前 8 个字符}`（mono 11）+ `Done` PrimaryPillButton。
+- 入口：On Air More sheet（trackId = 当前曲目）或 Library overflow（trackId = 该行曲目）；lean-launch 的调用都不传 requestId。
+
+### 8.4 法律页（`LaunchLegalPage`）
+
+- paper 背景（`AtmosphereBackdrop.request`，scrim 0.48）；全屏 `Scaffold`。
+- 顶行：`Back` 44 按钮（arrowLeft）+ eyebrow `MIDNIGHT FM · LEGAL`；滚动内容 padding `(24,16,24,40)`，`Center` maxWidth 520。
+- `Privacy Policy` / `Terms of Use` 标题 36 displayL → `Last updated: December 2026` → 1px 线 → intro → 各 section（heading 19 titleS + bodySmall 84% / 1.65）→ 线 → `Midnight FM · AI-generated music · 18+ only` → `Contact: {supportEmail}`。
+- 章节：Privacy — `18+ only`、`Listening to the station`、`Song ideas and your guest pass`、`Reports and moderation`、`Rate limits and hashed identifiers`、`Voice call-in and your microphone`、`AI-generated content`、`Sharing and service providers`、`Your choices and contact`；Terms — `Eligibility`、`The service`、`AI-generated content and licence to listen`、`Your requests`、`Reporting and moderation`、`Acceptable use`、`Disclaimers`、`Limitation of liability`、`Changes and termination`、`Contact`。
+- Terms 的 `The service` 明写当前严格直播语义：`The station is a live broadcast: the progress display is read-only, you cannot seek or skip ahead, and pressing play after a pause rejoins the live station at its current point.`
+- Privacy 的 `Voice call-in and your microphone` 说明本版本不提供连麦或麦克风录音，App 不请求麦克风访问。
+- 支持邮箱来自 bootstrap `legal.support_email`（fallback `radio-support@lodejs.org`）。
+
+## 9. 文案系统
+
+### 9.1 原则
+
+- **English only**；句式短、语气克制、可操作。全部英文界面文案以源码字符串为唯一来源。
+- 一个屏幕只保留一次 AI 标注：Welcome / On Air / Request 用 `AI-generated music`，Library 用 `Every song here is made with AI.`，Settings 用完整说明。
+- 不展示服务端原始 message 或错误 code（`QUEUE_FULL` / `WORKER_OFFLINE` / `TRACK_NOT_FOUND` / `DEGRADED` / `FALLBACK` 都不允许出现在 UI）。测试断言了其中若干不出现。
+- 不用运营 / 技术黑话（`Feature flags`、`Resync`、`TTL`、`RTT`、`authorized`、`Playback`、`Requests` 等不得出现在 Settings）。
+- 不使用「AI 主播」「暖暖」「连麦」「歌单」「PCM」「在线人数」等旧产品词汇。
+- 不虚构社交媒体数字、不写「继续上次的位置」「延后播放」「倒回」等与严格直播冲突的承诺。
+
+### 9.2 核心固定文案
+
+| 概念 | 文案 |
+| :--- | :--- |
+| 品牌字标 | `Midnight FM`（顶栏用原大小写，不是全大写） |
+| 三个 Tab | `On Air` / `Request` / `Library` |
+| 状态 | `Live` · `Backup playlist` · `Paused` · `Tuning in…` · `Reconnecting…` · `Off air` |
+| 暂停说明 | `Play rejoins the live station.` |
+| fallback 说明 | `Live stream unavailable — playing our backup playlist. We'll switch back automatically.` |
+| AI 标注 | `AI-generated music` / `Every song here is made with AI.` |
+| Welcome CTA | `Start listening` |
+| Welcome 副标 | `No account needed · No name or email required` |
+| 年龄 | `18+ only` |
+| 点歌 CTA | `Send request` → `Sending request…` |
+| 点歌输入提示 | `A slow song for a rainy drive home…` |
+| 曲库搜索 | `Search titles, moods, or tags` |
+| 空曲库 | `Nothing on this shelf yet.` |
+| 睡眠说明 | `The sound fades out over the last 30 seconds, then pauses. Press play again to rejoin the live station.` |
+
+进展 / 错误等完整字符串见 §4–§8 的各表。
+
+### 9.3 时间与格式
+
+- 播放时间 `formatTimelineTime`：`floor` 秒后 `m:ss`（超过 60 分钟不进位到 hh，分钟继续累加）；非正数或非有限值 → `0:00`。
+- 睡眠倒计时 `formatSleepCountdown`：`mm:ss`，两位分钟，最大 60 → `60:00` 开始；负数归零。
+- ETA：见 §6.4 的 `_humanEta`。
+- 省略号用单字符 `…`；破折号用 `—`；引号使用弯引号（曲库空结果 `“{q}”`）。
+- 计数单复数：`1 song ...` / `2 songs ...`；`1 second` / `2 seconds`。
+
+## 10. 无障碍
+
+### 10.1 语义表（源码实现）
+
+| 元素 | Semantics |
+| :--- | :--- |
+| Settings 图标 | button，`Settings` |
+| 底部 Tab | button + selected + label 文案 |
+| 状态点 | `Station status: {label}`（旁边另有可见 text） |
+| PlayPause | button，enabled，label `Play` / `Pause`，busy 时 disabled + loading label |
+| 静音 | button，`Mute audio` / `Unmute audio` |
+| heart（On Air） | button，toggled，`Save to Liked` / `Remove from Liked` |
+| Share（On Air） | button，`Share track` |
+| More | button，`More options` |
+| 进度 | `container: true`，label `Live progress`，value `m:ss of m:ss` |
+| 声波 | `ExcludeSemantics`（纯装饰） |
+| 灵感 chip | button，enabled，`Try idea: {label}` |
+| 主按钮 | PrimaryPillButton 以可见 label 为 semantics（加载时 visible 文案变，但 sem label 仍是 `Send request` / `Submit report`） |
+| 结果 share | `Share {title}` |
+| 候选曲目 Request | enabled，`Request {title}` |
+| 搜索清除 | `Clear search` |
+| 曲库行 Request | enabled，`Request {title}` |
+| 曲库 heart | toggled，`Save {title} to Liked` / `Remove {title} from Liked` |
+| 曲库 overflow | tooltip `More options for {title}` |
+| 睡眠选项 | `Sleep timer {label}` |
+| 举报原因 | button，selected，enabled，label |
+| 关闭按钮 | `Close settings` / `Close sleep timer` / `Close report` / `Back` |
+| 法律链接 / footer | button，label（`Privacy Policy` 等） |
+
+- 点击区 ≥44×44（`RadioSpacing.minTap`）；列表行可点区域 44；`MaterialTapTargetSize.padded`。例外：Welcome 的 Privacy / Terms 链接没有 44 最小高约束（只有垂直 padding 8）——与目标不一致，属 lean-launch 实现缺口。
+- 状态用「点 + 文字」双通道，不依赖颜色。
+- 没有每秒的 live region；时间文本是普通 `Text`，不主动播报。
+- `LineIconButton` 提供 label + `Tooltip`（`Tooltip` 在 `ExcludeSemantics` 之外并 `excludeFromSemantics: true`）；share / settings 等 `Semantics` + `IconButton` 只有 label，没有 tooltip 文案。
+
+### 10.2 验证状态
+
+- **已验证**：`design_system_test.dart` 断言对比度门槛、`LineIconButton` 的 44 点击区与语义、Reduce Motion 下 dot / wave 静止、scrim 范围；`launch_shell_test.dart` 断言 `Live progress` 语义标签存在。
+- **设计基线（未有 launch 专用断言）**：完整语义表、焦点顺序、读屏器实际播报（TalkBack / VoiceOver）。
+- **TBD**：动态字体（`textScaler`）放大后是否溢出 / 截断；当前无相关测试，布局依赖 `maxLines` + ellipsis 与可滚动页面。
+
+## 11. 响应式与适配
+
+- 基准：393 × 852 竖屏。`main.dart` 用 `SystemChrome.setPreferredOrientations([portraitUp])` 锁定竖屏。
+- 水平：页面水平边距 24 → 393 宽下内容宽 345。On Air / Request / 法律页把内容放进 `Center` + `maxWidth 520`；**Library 没有 maxWidth 包裹**，宽屏会铺满（设计意图应限宽，lean-launch 实现为 TBD）。顶栏与 Tab 栏也不限宽，铺满视口。
+- 纵向：顶栏 56 + 内容区（Scroll）+ Tab 栏 56 + 底部 safe inset。On Air 与 Request 整页滚动（底部 padding 28 / 32）；Library 顶部块固定、列表区域 `Expanded` 自己滚动。
+- 长文本：曲名最长 3 行（On Air）或 2 行（列表）；caption / title 都 `TextOverflow.ellipsis`；元数据 2 行。
+- 安全区：主壳 `SafeArea(bottom:false)` 包顶栏和内容；Tab 栏自带底部 padding；sheet 用 `useSafeArea`；法律页用 `SafeArea`。
+- 键盘：Request 是可滚动页；Report sheet 把 `MediaQuery.viewInsets.bottom` 加到容器的 bottom padding；Settings / Sleep sheet 可滚动。
+- 大字体 / 小屏 / 平板 / 横屏：当前没有专门测试或无实现；见上方 TBD。不要把它当作已保证的兼容性。
+- **没有 lean-launch 的 golden 基线**。`test/visual/goldens/` 是旧版五屏的图，不能作为 lean-launch 视觉依据。
+
+## 12. UI 做 / 不做
+
+**做**
+
+- 使用 `RadioPalette` / `RadioTypography` / `RadioSpacing` / `RadioMotion`；新增颜色先入 token。
+- 按 §5–§8 的层级和源码字符串实现；不要重写文案。
+- 暂停时一定显示 `Play rejoins the live station.`；进度语义 `Live progress`；时间用 `formatTimelineTime`。
+- 错误保持输入，以内嵌卡 / 行内文本呈现；不弹戏剧化对话框。
+- 遵守 Reduce Motion；给每个图标按钮 44 点击区与语义；状态点必须配文字。
+- 以 flag 控制：`library_browse` → Library Tab；`text_song_request` → Request 表单；`report_button` → 两个 Report 入口。
+
+**不做**
+
+- 不加 seek / Slider / 可拖进度 / skip / next / preview。
+- 不写「从暂停处继续」「回到刚才的位置」。
+- 不显示原始错误 code、服务端 `message`、运营术语或 `Feature flags`。
+- 不加登录、账号、密码、在线人数、社交数据。
+- 不加音量滑杆（控制器有 `setVolume` 但 UI 没有入口；只有 mute）。
+- 不加生成队列 / 歌单 / 等待策略 / 取消请求 / pin / 重新制作 / 下载 / 歌词。
+- 不加语言切换；不按系统主题切 surface；不伪造商店链接（只有配置给出才显示 Update 按钮）。
+- 不在 release 显示 debug 项（`45 seconds (debug)` 仅 `kDebugMode`）。
+- 不复用旧版 `TextBottomNav` / `TrackRow` 的默认中文文案——它们不用于 launch（`features/launch` 未引用）。
+
+## 13. 不在 lean-launch 的 UI
+
+- AI 主播「暖暖」区域 / 主播头像 / 语音字幕 / 连麦入口 / 麦克风按钮 / `连麦`全屏页。
+- 直播间 / 歌单 / 生成队列 / 队列位置页 / 五屏布局 / 四 Tab 文案（`直播`、`点歌`、`歌单`、`曲库`）。
+- `PINNED` 徽标、pin 按钮、`重新制作`、归档 / `随时可播` 筛选、`已归档` 行。
+- 全屏语音 / PCM 声波（真实频谱）、在线人数（`listener_count`）、多语言 UI、`AI-GENERATED` 全大写徽标、`FALLBACK` / `DEGRADED` 徽标。
+- 应用内诊断页、feature flag 面板、`Resync`。这些只在旧组件 / 旧文档中存在，launch 不展示。
+- 私享房 / 多房间、MOSS 语音主持（`ai_dj_live_voice` / `voice_call_in`）、生成队列界面、多语言切换。完整范围外清单见 [README §4](./README.md#4-不在-lean-launch)。
+
+旧版源码（`app/lib/src/features/{shell,on_air,request,live,queue,library}/`、`app/lib/src/app/radio_app.dart`、`core/audio/pcm_*.dart`、`core/mic/` 等）仍在仓库里但**不会被 `main.dart` 挂载**。

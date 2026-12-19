@@ -1,5 +1,7 @@
 # 曲目标题与可选歌词生成架构规范
 
+> **Historical design (pre-lean-launch, not current product).** This document describes the retired conversational AI host / PCM / room design. Current product: [PRD](../product/prd.md) · [Interaction spec](../product/interaction-spec.md).
+
 本文档定义 **AI Radio** 的曲目短标题与按需歌词生成模块（`TrackCopyGenerator`）的边界、随机化策略、校验与降级规则、内部协议契约和上线配置。
 
 ## 1. 设计目标与核心边界
@@ -142,6 +144,6 @@ Control Plane (NestJS) — completeSongRequest
 
 ### 7.3 模型服务网络与密钥
 
-- `TEXT_MODEL_BASE_URL` 默认仅指向本机回环。只有模型服务仅监听 `127.0.0.1` / `::1` 且无鉴权时，才可以不配置 API Key。
+- `TEXT_MODEL_BASE_URL` 默认仅指向本地回环地址。只有模型服务仅监听 `127.0.0.1` / `::1` 且无鉴权时，才可以不配置 API Key。
 - 跨主机部署或调用云端服务时，必须使用 HTTPS 并配置 `TEXT_MODEL_API_KEY`；不要把无鉴权模型端口暴露到公网或不可信局域网。
 - `TEXT_MODEL_API_KEY` 只经环境变量注入，禁止写入仓库、示例配置、日志或验收报告；日志只记录 `request_id`、标题、`title_source`、`lyrics_source` 与耗时毫秒数，不打印完整歌词、完整提示词或密钥。

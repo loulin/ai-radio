@@ -1,61 +1,68 @@
-# AI Radio（24 小时对话式 AI 电台）文档中心
+# Midnight FM 文档索引
 
-本文档中心定义 **AI Radio** 的产品需求、系统架构、数据模型、实时与工具契约及研发计划。
+**状态：2026-12-19，对应 lean-launch 实现。** Midnight FM 是海外精简上线的 AI 生成深夜直播电台：没有账号，一座共享且严格直播的电台，客户端以 `On Air` / `Request` / `Library` 为中心。lean-launch 产品事实以已挂载的源码为准：`service/src/modules/launch/`、`web/src/launch/`、`app/lib/src/core/launch/` 与 `app/lib/src/features/launch/`。
 
-所有主文档采用终态视角客观陈述系统设计与工程基线。
+## 1. lean-launch 产品与交互
 
-## 1. 产品定位与 v1 范围
+| 文档 | 内容 |
+| :--- | :--- |
+| [产品需求规格书（PRD）](./product/prd.md) | lean-launch 产品的定位、范围、核心流程、状态与验收口径。 |
+| [交互规范](./product/interaction-spec.md) | 当前 Web / Flutter 的界面结构、控件、状态、文案与交互不变量。 |
+| [内容与政策](./product/content-and-policy.md) | AI 生成标识、点歌内容边界、举报与下架、隐私 / 条款 / 支持渠道及数据边界。 |
 
-AI Radio 是一个 **24 小时在线的对话式 AI 电台**：点歌作为电台内的异步请求队列运行，Live 语音作为控制电台的实时交互入口。音频生成、节目播放与实时语音对话三者解耦，保证节目流持续有声并具备横向扩展能力。
+## 2. 移动端（当前）
 
-| 维度 | v1 基线范围 | 后续演进方向（非 v1） |
-| :--- | :--- | :--- |
-| **产品形态** | 公共电台（单房间 1 名 AI DJ 面向多听众，共享同一条节目流） | 私享点歌房（1v1 独立会话与配额计费） |
-| **用户与鉴权** | 无用户系统；以 Web / App 的匿名 `client_session_id` 标识听众并执行限流 | 接入 `platform/iam` 与 `platform/authz` |
-| **交互入口** | Web 网页端与 Flutter App（iOS / Android）：文字点歌、队列与 ETA 查看、历史曲库重播、举手连麦（一次一人说话） | 多房间频道切换 |
-| **后端架构** | NestJS 控制面（PostgreSQL + MikroORM）+ Python 媒体与 ACE Music Worker | 多 GPU Worker 池、对象存储、HLS/WebRTC SFU 扇出 |
-| **生成加速** | 整曲生成完成后转码入库并调度播放 | ACE Music 流式 PCM 边生成边播快速通道 |
+移动端入口：[Midnight FM Flutter App 文档](./mobile/README.md)。
 
-## 2. 统一领域术语表
+| 文档 | 内容 |
+| :--- | :--- |
+| [架构](./mobile/architecture.md) | 分层、状态所有权、时间轴播放链路与平台接入。 |
+| [UI 设计规范](./mobile/ui-spec.md) | 当前 Flutter 界面的视觉、token、三 Tab 壳层、三屏与文案系统。 |
+| [UX 规范](./mobile/ux-spec.md) | 信息架构、入口与门流程、严格直播状态模型与交互流程。 |
+| [技术方案](./mobile/technical-plan.md) | 依赖、接口、工程目录与验收命令。 |
+| [QA 计划](./mobile/qa-plan.md) | 测试分层、状态矩阵与发布质量门槛。 |
 
-| 中文术语 | 英文/代码标识 | 定义与约束 |
-| :--- | :--- | :--- |
-| **电台** | `Station` | 定义 AI DJ 人格、音色、音乐风格 DNA 以及默认 BPM、调式与曲长的配置实体 |
-| **房间 / 频道** | `Room` | 绑定单个 `Station` 的正在直播实例；全系统对同一 `Room` 仅存在唯一状态写者（`Radio Director`） |
-| **点歌单** | `SongRequest` | 用户的自然语言点歌需求、生成歌词、声学参数、等待策略、状态与实时 ETA 的权威记录 |
-| **成曲** | `Track` | 已生成并持久化的音乐资产，包含元数据（caption、lyrics、参数、seed）与可独立回收的音频存储 key |
-| **播放队列** | `PlayQueue` | 决定房间当前与后续播放序列的调度队列，与生成队列完全解耦 |
-| **生成队列** | `GenerationQueue` | 决定待生成 `SongRequest` 的执行优先级、公平排队顺序与 Worker 租约分配的任务队列 |
-| **等待策略** | `WaitPolicy` | 用户点歌后在成曲就绪前的播放偏好：`wait`（等待新歌，由 DJ 撑场）或 `old_first`（先播缓存旧歌） |
-| **热池** | `HotPool` | 正在播放、下一首待播、生成中以及被固定（pinned）的音频资产集合，受保护永不淘汰 |
-| **历史池** | `HistoryPool` | 可供重播、兜底和检索的同电台历史成曲集合，受首数与存储字节双上限约束并按规则淘汰音频文件 |
-| **实时语音入口** | `Live Gateway` | 负责浏览器 / App 上行语音接入、连麦权限控制、VAD/打断检测与 Live API 双向音频桥接的媒体网关 |
+## 3. 视觉与体验（当前）
 
-## 3. 文档地图与阅读顺序
+| 文档 | 内容 |
+| :--- | :--- |
+| [Midnight FM 视觉系统](./design/midnight-fm-visual-system.md) | lean-launch 的表面、色彩、字体、氛围资产、屏幕构成与动效原则。 |
 
-### 3.1 产品与交互 (`docs/product/`)
-1. **[产品需求规格书 (PRD)](./product/prd.md)**：公共电台核心流程、点歌与等待策略、连麦规则、Web 端页面与交互规范、非功能需求。
+## 4. 历史设计附录（pre-lean-launch，不属于 lean-launch 产品）
 
-### 3.2 系统架构与契约 (`docs/architecture/`)
-2. **[系统架构设计](./architecture/system-architecture.md)**：NestJS 控制面与 Python 媒体/ACE Worker 职责边界、音频混音与回声隔离、存储 key 抽象、Live 供应商适配层与扩展拓扑。
-3. **[MOSS-Live 1.1 接入与实时协议规范](./architecture/moss-live-integration.md)**：默认音色（暖暖）与预置音色表、WSS 握手时序、`tagged-v1` 音频帧格式、播报进度回传、应用侧主动播报、语音待机与 60 分钟无感轮换。
-4. **[领域模型、状态机与数据设计](./architecture/domain-and-data-model.md)**：`SongRequest` 与 `Room` 状态机、公平排队与 ETA 校准模型、缓存检索与淘汰策略、PostgreSQL / MikroORM 数据表设计。
-5. **[PostgreSQL Schema 蓝图](./architecture/database-schema.sql)**：对应数据模型的参考 SQL DDL（生产迁移由 MikroORM CLI 生成与校验）。
-6. **[实时通信与工具接口契约](./architecture/realtime-and-tool-contracts.md)**：Web REST API、WebSocket 状态协议、Live Agent Tool 定义及控制面 ↔ Python Worker 内部契约。
-7. **[曲目标题与可选歌词生成规范](./architecture/track-copy-generation.md)**：OpenAI 兼容文本模型接入、随机锚点与动态禁用词去重机制、自动电台不生成歌词的边界及按需歌词容错策略。
-8. **[私人房间实验设计与演进规划](./architecture/private-room-design.md)**：1v1 独享电台实验期 MVP（匿名建房、曲库复用、全语音声场控制、按需 Live 建连与静默释放）及后续陪伴与商业化演进路线。
-9. **[ADR-001：控制面与媒体面拆分选型](./architecture/adr-001-tech-stack.md)**：NestJS 控制面 + PostgreSQL/MikroORM + Python 媒体/ACE Worker 架构决策记录。
+以下文档描述的是**已退役的对话式 AI 主播 / PCM / 房间设计**，每个文件顶部都带有历史设计横幅。它们仅用于理解旧方案的背景，**不得作为 lean-launch 产品的描述、实现依据或验收标准**。当前替代文档见上方第 1–3 节。
 
-### 3.3 研发与测试 (`docs/development/`)
-10. **[MVP 开发与验收计划](./development/mvp-plan.md)**：仓库目录规划、M1–M4 里程碑拆解及各阶段运行态验收标准。
-11. **[端到端测试计划](./development/e2e-test-plan.md)**：health、房间状态、WS、点歌限流、生成→播放、PCM、暂停恢复、麦克风租约、并发与 soak 的验收口径。
-12. **[容器化开发环境](./development/container-dev.md)**：PostgreSQL + 控制面 + Web 的 Compose 拓扑、端口、镜像、媒体面留在宿主机的约束与常见故障。
+| 历史文档 | 旧主题（不要当作当前行为） |
+| :--- | :--- |
+| [系统架构设计](./architecture/system-architecture.md) | NestJS 控制面 + Python 媒体面、实时 PCM 混音、WebSocket 广播与房间拓扑。 |
+| [领域模型、状态机与数据设计](./architecture/domain-and-data-model.md) | 旧 `Room` / `SongRequest` 状态机、生成队列、ETA 与缓存淘汰。 |
+| [实时通信与工具接口契约](./architecture/realtime-and-tool-contracts.md) | 旧 `/api/v1/rooms/:slug/*` REST、WebSocket 房间事件、Live Agent Tool 与内部控制面契约。 |
+| [MOSS-Live 1.1 接入与实时协议规范](./architecture/moss-live-integration.md) | MOSS-Live 1.1 语音握手、音频帧与工具调用；当前未启用。 |
+| [私人房间实验设计与演进规划](./architecture/private-room-design.md) | 1v1 私享电台；当前未启用。 |
+| [曲目标题与可选歌词生成规范](./architecture/track-copy-generation.md) | 旧文本模型标题 / 歌词生成链路。 |
+| [ADR-001：控制面与媒体面拆分选型](./architecture/adr-001-tech-stack.md) | 双服务拆分的历史决策记录。 |
+| [PostgreSQL Schema 蓝图](./architecture/database-schema.sql) | 旧数据模型参考 DDL，未加横幅；当前 schema 事实源是 `service/src/migrations/`。 |
+| [MVP 开发与验收计划](./development/mvp-plan.md) | 旧 M1–M4 里程碑与验收计划。 |
+| [端到端验收测试方案](./development/e2e-test-plan.md) | 旧房间 / PCM / 连麦验收脚本与用例。 |
+| [容器化开发环境](./development/container-dev.md) | 旧容器拓扑与端口说明。 |
+| [浏览器 WebGPU 生成 ACE-Step 1.5 调研](./research/browser-webgpu-ace-step.md) | 未实现的浏览器 WebGPU 生成调研。 |
 
-### 3.4 移动端 (`docs/mobile/`)
-13. **[Midnight FM Flutter App 文档入口](./mobile/README.md)**：架构设计、技术方案、UI/UX 规范、Golden 基线与 QA 计划。
+## 5. 相关入口
 
-### 3.5 视觉与体验 (`docs/design/`)
-14. **[Midnight FM — The Quiet Frequency 视觉与交互规范](./design/midnight-fm-visual-system.md)**：四态体验、1440×900 设计基线、色彩 / 字体 / 摄影 / 玻璃材质规范、声波与触控 / 键盘交互、素材来源。
+- [产品顶层 README（English）](../README.md) · [产品顶层 README（简体中文）](../README.zh-CN.md)
+- [Flutter App README](../app/README.md)
+- [ASSETS.md](../app/ASSETS.md) — 字体、图片与 Golden 来源说明。
 
-### 3.6 调研 (`docs/research/`)
-15. **[浏览器 WebGPU 生成 ACE-Step 1.5：与 AI Radio 的结合调研](./research/browser-webgpu-ace-step.md)**：Songpress Studio / Diffusers.js 的事实、与服务端 ACE Music 的差异，以及可选的浏览器本机生成通道、能力探测与回退方案。
+## 6. 维护约定
+
+- “当前”文档描述已挂载的 lean-launch 客户端与控制面 `/v1` 接口；旧房间接口、旧屏幕和默认关闭的 flags 不得写入当前行为。
+- 若文档与源码不一致，以 `service/src/modules/launch/`、`web/src/launch/`、`app/lib/src/core/launch/`、`app/lib/src/features/launch/` 以及 `service/src/migrations/` 为准，并更新文档。
+- 产品界面文案必须与代码一致并保持英文；说明文字使用简体中文。
+- 历史设计文档只在顶部保留历史横幅，仅作背景参考，不随 lean-launch 产品维护。
+
+## 7. 跨机器阅读约定
+
+- **「本设备」**指听众正在使用的手机或浏览器（Liked、Recent、播放状态、缓存的归属），不是开发者的电脑或签出的工作区。
+- **「lean-launch 实现」**指 2026-12-19 的仓库快照。只有「当前曲目」「当前直播点」「当前 offset」等是在描述运行时状态；其余状态/数量/验证结论请按文首日期和源码核对。
+- 测试数量、截图、设备记录是当天快照的观测值，不代表其他开发机一定通过；请按各自文档中的命令重新运行。2026-12-19 的设备验证属于内部记录，**未随仓库分发**，任何 clone 都拿不到；需按 `docs/mobile/qa-plan.md` 的矩阵重新执行后填写结果。
+- 文档引用路径一律相对仓库或源码文件；不要依赖作者的临时目录、会话记录或机器路径。
