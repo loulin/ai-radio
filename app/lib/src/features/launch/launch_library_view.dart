@@ -157,9 +157,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
       setState(() {
         _loading = false;
         _loadingMore = false;
-        _error = l10n.t(
-          "The library couldn't be loaded. Please try again.",
-        );
+        _error = l10n.t("The library couldn't be loaded. Please try again.");
       });
     }
   }
@@ -205,9 +203,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
       );
     }
     if (error.isFeatureDisabled || error.statusCode == 403) {
-      return l10n.t(
-        'The songbook is closed for now. Please check back soon.',
-      );
+      return l10n.t('The songbook is closed for now. Please check back soon.');
     }
     if (error.isMaintenance || error.statusCode == 503) {
       return l10n.t(
@@ -222,14 +218,12 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
     final String query = _search.text.trim();
     if (query.isEmpty) {
       return _total == 1
-          ? l10n.t(
-              '{count} song in rotation',
-              <String, Object?>{'count': _total},
-            )
-          : l10n.t(
-              '{count} songs in rotation',
-              <String, Object?>{'count': _total},
-            );
+          ? l10n.t('{count} song in rotation', <String, Object?>{
+              'count': _total,
+            })
+          : l10n.t('{count} songs in rotation', <String, Object?>{
+              'count': _total,
+            });
     }
     return _total == 1
         ? l10n.t('{count} song found', <String, Object?>{'count': _total})
@@ -361,10 +355,9 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
       if (position != null)
         position == 1
             ? l10n.t('Next in line')
-            : l10n.t(
-                '#{position} in line',
-                <String, Object?>{'position': position},
-              ),
+            : l10n.t('#{position} in line', <String, Object?>{
+                'position': position,
+              }),
       if (eta != null)
         l10n.t('about {eta}', <String, Object?>{'eta': _humanEta(l10n, eta)}),
     ];
@@ -387,10 +380,10 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
     final int minutes = ((seconds % 3600) / 60).round();
     return minutes == 0
         ? l10n.t('{hours} hr', <String, Object?>{'hours': hours})
-        : l10n.t(
-            '{hours} hr {minutes} min',
-            <String, Object?>{'hours': hours, 'minutes': minutes},
-          );
+        : l10n.t('{hours} hr {minutes} min', <String, Object?>{
+            'hours': hours,
+            'minutes': minutes,
+          });
   }
 
   @override
@@ -469,9 +462,7 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
                   _tab == _LibraryTab.liked
                       ? l10n.t(
                           '{count} liked · saved on this device only',
-                          <String, Object?>{
-                            'count': local.favourites.length,
-                          },
+                          <String, Object?>{'count': local.favourites.length},
                         )
                       : l10n.t(
                           '{count} recent · saved on this device only',
@@ -495,7 +486,13 @@ class _LaunchLibraryViewState extends ConsumerState<LaunchLibraryView> {
                   color: palette.signal,
                   backgroundColor: palette.raised,
                   displacement: 24,
-                  child: _buildList(palette, canReport, canRequest, local, l10n),
+                  child: _buildList(
+                    palette,
+                    canReport,
+                    canRequest,
+                    local,
+                    l10n,
+                  ),
                 )
               : _buildLocalList(palette, canReport, canRequest, local, l10n),
         ),
@@ -890,20 +887,18 @@ class _LibraryTabs extends StatelessWidget {
         ),
         _LibraryTabButton(
           key: LaunchKeys.libraryTabLiked,
-          label: l10n.t(
-            'Liked {count}',
-            <String, Object?>{'count': likedCount},
-          ),
+          label: l10n.t('Liked {count}', <String, Object?>{
+            'count': likedCount,
+          }),
           selected: tab == _LibraryTab.liked,
           palette: palette,
           onTap: () => onChanged(_LibraryTab.liked),
         ),
         _LibraryTabButton(
           key: LaunchKeys.libraryTabRecent,
-          label: l10n.t(
-            'Recent {count}',
-            <String, Object?>{'count': recentCount},
-          ),
+          label: l10n.t('Recent {count}', <String, Object?>{
+            'count': recentCount,
+          }),
           selected: tab == _LibraryTab.recent,
           palette: palette,
           onTap: () => onChanged(_LibraryTab.recent),
@@ -933,6 +928,7 @@ class _LibraryTabButton extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
@@ -1012,16 +1008,17 @@ class _LibraryRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(top: 4, right: 12),
-            child: Text(
-              '#${track.trackNo}',
-              style: RadioTypography.mono.copyWith(
-                fontSize: 11,
-                color: palette.muted,
+          if (track.trackNo > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, right: 12),
+              child: Text(
+                '#${track.trackNo}',
+                style: RadioTypography.mono.copyWith(
+                  fontSize: 11,
+                  color: palette.muted,
+                ),
               ),
             ),
-          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1064,10 +1061,12 @@ class _LibraryRow extends StatelessWidget {
                     Semantics(
                       button: true,
                       enabled: canRequest && onRequest != null && !requestBusy,
-                      label: l10n.t(
-                        'Request {title}',
-                        <String, Object?>{'title': track.title},
-                      ),
+                      onTap: canRequest && onRequest != null && !requestBusy
+                          ? onRequest
+                          : null,
+                      label: l10n.t('Request {title}', <String, Object?>{
+                        'title': track.title,
+                      }),
                       child: ExcludeSemantics(
                         child: TextButton(
                           key: LaunchKeys.libraryRequest(track.id),
@@ -1101,15 +1100,15 @@ class _LibraryRow extends StatelessWidget {
                     Semantics(
                       button: true,
                       toggled: isFavourite,
+                      onTap: onToggleFavourite,
                       label: isFavourite
                           ? l10n.t(
                               'Remove {title} from Liked',
                               <String, Object?>{'title': track.title},
                             )
-                          : l10n.t(
-                              'Save {title} to Liked',
-                              <String, Object?>{'title': track.title},
-                            ),
+                          : l10n.t('Save {title} to Liked', <String, Object?>{
+                              'title': track.title,
+                            }),
                       child: ExcludeSemantics(
                         child: InkWell(
                           key: LaunchKeys.libraryFavourite(track.id),

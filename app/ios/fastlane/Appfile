@@ -1,0 +1,11 @@
+# Midnight FM (org.lodejs.radio) Appfile.
+# Signing identity values are supplied at runtime via environment variables.
+team_id_value = ENV["TEAM_ID"]
+UI.user_error!("Missing TEAM_ID environment variable") if team_id_value.to_s.strip.empty?
+team_id team_id_value
+
+itc_team_id(ENV["ITC_TEAM_ID"].to_s.strip.empty? ? team_id_value : ENV["ITC_TEAM_ID"])
+
+for_platform :ios do
+  app_identifier(ENV["APP_BUNDLE_ID"] || "org.lodejs.radio")
+end

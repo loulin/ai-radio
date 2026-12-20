@@ -12,6 +12,11 @@ export interface LaunchNowTrackDto extends LaunchTrackDto {
   audio_path_opus: string;
 }
 
+export interface LaunchUpcomingSegmentDto extends LaunchNowTrackDto {
+  started_at_ms: number;
+  ends_at_ms: number;
+}
+
 export interface LaunchNowResponse {
   schema_version: 1;
   server_time_ms: number;
@@ -20,8 +25,9 @@ export interface LaunchNowResponse {
   started_at_ms: number;
   offset_sec: number;
   ends_at_ms: number;
-  next_track: { id: string; title: string } | null;
+  next_track: LaunchUpcomingSegmentDto | null;
   next_track_id: string | null;
+  upcoming_tracks: LaunchUpcomingSegmentDto[];
 }
 
 export type LaunchRequestOutcome = 'library_match' | 'queued' | 'no_match';

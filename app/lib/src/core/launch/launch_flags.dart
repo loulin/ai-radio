@@ -27,15 +27,10 @@ class ToggleFlag {
 
 @immutable
 class TextSongRequestFlag {
-  const TextSongRequestFlag({
-    required this.enabled,
-    required this.mode,
-    required this.maxPerTokenPerDay,
-  });
+  const TextSongRequestFlag({required this.enabled, required this.mode});
 
   final bool enabled;
   final String mode;
-  final int maxPerTokenPerDay;
 
   factory TextSongRequestFlag.fromJson(Object? raw) {
     final Map<String, dynamic> map = launchJsonObject(
@@ -45,18 +40,12 @@ class TextSongRequestFlag {
     return TextSongRequestFlag(
       enabled: launchJsonBool(map, 'enabled', path: 'flags.text_song_request'),
       mode: launchJsonString(map, 'mode', path: 'flags.text_song_request'),
-      maxPerTokenPerDay: launchJsonInt(
-        map,
-        'max_per_token_per_day',
-        path: 'flags.text_song_request',
-      ),
     );
   }
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'enabled': enabled,
     'mode': mode,
-    'max_per_token_per_day': maxPerTokenPerDay,
   };
 }
 
@@ -430,7 +419,6 @@ class LaunchFlags {
       textSongRequest: TextSongRequestFlag(
         enabled: true,
         mode: 'library_match',
-        maxPerTokenPerDay: 5,
       ),
       liveSongGeneration: LiveSongGenerationFlag(
         enabled: false,

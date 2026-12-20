@@ -13,7 +13,8 @@ import 'launch_json.dart';
 const String launchAppVersion = '1.0.0';
 const String launchDefaultSupportEmail = 'radio-support@lodejs.org';
 const String launchBootstrapCacheKey = 'ai_radio_launch_bootstrap_v1';
-const Duration launchBootstrapTimeout = Duration(milliseconds: 2800);
+const Duration launchBootstrapTimeout = Duration(seconds: 6);
+const Duration launchBootstrapRefreshCooldown = Duration(minutes: 5);
 
 const String _bootstrapUrlEnv = 'AI_RADIO_BOOTSTRAP_URL';
 const String _apiOriginEnv = 'AI_RADIO_API_ORIGIN';
@@ -144,6 +145,13 @@ class LaunchBootstrap {
 
   /// Resolves a CDN-relative media path (for example `/tracks/uuid.m4a`).
   Uri cdnUrlFor(String path) => joinLaunchUrl(cdnOrigin, path);
+
+  /// True when all server origins and fallback manifest endpoints match.
+  bool hasSameOriginsAs(LaunchBootstrap other) =>
+      apiOrigin == other.apiOrigin &&
+      cdnOrigin == other.cdnOrigin &&
+      webOrigin == other.webOrigin &&
+      fallbackPlaylistUrl == other.fallbackPlaylistUrl;
 
   factory LaunchBootstrap.parse(Object? raw, {bool requireHttps = false}) {
     final Map<String, dynamic> map = launchJsonObject(raw, 'bootstrap');
@@ -351,7 +359,7 @@ LaunchBootstrap builtinFallbackBootstrap(LaunchEnvironment environment) {
     maintenanceEnabled: false,
     maintenanceMessage: '',
     fallbackPlaylistUrl: joinLaunchUrl(
-      environment.apiOrigin,
+      environment.cdnOrigin,
       '/manifests/fallback.json',
     ),
     updatedAtMs: 0,
@@ -480,6 +488,12 @@ class LaunchBootstrapRepository {
           source: BootstrapSource.cache,
         );
       }
+      if (environment.isRelease) {
+        // In release builds, bootstrap.json is the single fixed entry point.
+        // Never silently fall back to hardcoded production API/CDN domains
+        // when neither network nor cache is available.
+        rethrow;
+      }
       return BootstrapResolution(
         bootstrap: builtinFallbackBootstrap(environment),
         source: BootstrapSource.fallback,
@@ -512,16 +526,69 @@ final launchBootstrapRepositoryProvider = Provider<LaunchBootstrapRepository>(
 );
 
 class LaunchBootstrapController extends AsyncNotifier<BootstrapResolution> {
+  DateTime? _lastNetworkRefreshAt;
+  Future<void>? _silentRefreshInFlight;
+
   @override
-  Future<BootstrapResolution> build() {
-    return ref.watch(launchBootstrapRepositoryProvider).load();
+  Future<BootstrapResolution> build() async {
+    final BootstrapResolution resolution = await ref
+        .watch(launchBootstrapRepositoryProvider)
+        .load();
+    if (resolution.source == BootstrapSource.network) {
+      _lastNetworkRefreshAt = DateTime.now();
+    }
+    return resolution;
   }
 
   Future<void> refresh() async {
     state = const AsyncLoading<BootstrapResolution>();
-    state = await AsyncValue.guard<BootstrapResolution>(
-      () => ref.read(launchBootstrapRepositoryProvider).load(),
-    );
+    final AsyncValue<BootstrapResolution> next =
+        await AsyncValue.guard<BootstrapResolution>(
+          () => ref.read(launchBootstrapRepositoryProvider).load(),
+        );
+    if (next.value?.source == BootstrapSource.network) {
+      _lastNetworkRefreshAt = DateTime.now();
+    }
+    state = next;
+  }
+
+  /// Revalidates `bootstrap.json` in the background without emitting a loading
+  /// state or disrupting active playback. Respects [minInterval] unless
+  /// [force] is true.
+  Future<void> refreshSilently({
+    bool force = false,
+    Duration minInterval = launchBootstrapRefreshCooldown,
+  }) {
+    if (!force && _lastNetworkRefreshAt != null) {
+      final Duration elapsed = DateTime.now().difference(
+        _lastNetworkRefreshAt!,
+      );
+      if (elapsed < minInterval) return Future<void>.value();
+    }
+    final Future<void>? existing = _silentRefreshInFlight;
+    if (existing != null) return existing;
+    final Future<void> task = _runSilentRefresh();
+    _silentRefreshInFlight = task;
+    task.whenComplete(() {
+      if (identical(_silentRefreshInFlight, task)) {
+        _silentRefreshInFlight = null;
+      }
+    }).ignore();
+    return task;
+  }
+
+  Future<void> _runSilentRefresh() async {
+    try {
+      final BootstrapResolution next = await ref
+          .read(launchBootstrapRepositoryProvider)
+          .load();
+      if (next.source == BootstrapSource.network) {
+        _lastNetworkRefreshAt = DateTime.now();
+        state = AsyncData<BootstrapResolution>(next);
+      }
+    } catch (_) {
+      // Keep the current in-memory bootstrap on transient silent refresh error.
+    }
   }
 }
 

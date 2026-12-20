@@ -96,15 +96,18 @@ describe('fallback cycle calculation', () => {
     expect(inGap?.index).toBe(1);
     expect(inGap?.offsetSec).toBe(0);
     expect(inGap?.startedAtMs).toBe(EPOCH + 101_000);
+    expect(inGap?.waitMs).toBe(500);
 
     const inSecond = fallbackPlaybackAt(withGap, EPOCH + 101_000);
     expect(inSecond?.index).toBe(1);
     expect(inSecond?.offsetSec).toBe(0);
+    expect(inSecond?.waitMs).toBe(0);
 
     const trailingGap = fallbackPlaybackAt(withGap, EPOCH + 151_500);
     expect(trailingGap?.index).toBe(0);
     expect(trailingGap?.cycleIndex).toBe(1);
     expect(trailingGap?.startedAtMs).toBe(EPOCH + 152_000);
+    expect(trailingGap?.waitMs).toBe(500);
   });
 
   it('finds the track that follows a given index', () => {

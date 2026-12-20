@@ -9,6 +9,7 @@ import {
   parseStoredRuntimeConfig,
   resolveReleaseConfig,
   resolveModelProvider,
+  runtimeConfigsEqual,
   validateConfigUpdate,
 } from './launch-config';
 
@@ -19,7 +20,6 @@ describe('launch runtime config', () => {
     expect(cfg.flags.text_song_request).toEqual({
       enabled: true,
       mode: 'library_match',
-      max_per_token_per_day: 5,
     });
     expect(cfg.flags.library_browse.enabled).toBe(true);
     expect(cfg.flags.report_button.enabled).toBe(true);
@@ -109,9 +109,11 @@ describe('launch runtime config', () => {
       expect(ok.value.expected_flags_version).toBe(3);
     }
     expect(validateConfigUpdate({ flags: { unknown_flag: { enabled: true } } }).ok).toBe(false);
+    expect(validateConfigUpdate({ maintenence: { enabled: true } }).ok).toBe(false);
+    expect(validateConfigUpdate({ maintenance: { enabled: true, typo: 1 } }).ok).toBe(false);
     expect(validateConfigUpdate({ flags: { radio_playback: { enabled: 'yes' } } }).ok).toBe(false);
     expect(validateConfigUpdate({ flags: { voice_call_in: { provider: 'gemini_duplex_live' } } }).ok).toBe(false);
-    expect(validateConfigUpdate({ flags: { text_song_request: { max_per_token_per_day: -1 } } }).ok).toBe(false);
+    expect(validateConfigUpdate({ flags: { text_song_request: { max_per_token_per_day: 5 } } }).ok).toBe(false);
     expect(validateConfigUpdate({ kill_switch: { nope: true } }).ok).toBe(false);
     expect(validateConfigUpdate({ expected_flags_version: 0 }).ok).toBe(false);
     expect(validateConfigUpdate({ release: { min_supported_version: '1.2', latest_version: '2.0.0' } }).ok).toBe(false);
@@ -119,6 +121,43 @@ describe('launch runtime config', () => {
     expect(validateConfigUpdate({ release: { unknown: '1.0.0' } }).ok).toBe(false);
     expect(validateConfigUpdate({ release: '1.0.0' }).ok).toBe(false);
     expect(validateConfigUpdate(null).ok).toBe(false);
+  });
+
+  it('detects no-op runtime config patches without changing equality semantics', () => {
+    const base = createDefaultRuntimeConfig();
+    expect(runtimeConfigsEqual(base, createDefaultRuntimeConfig())).toBe(true);
+    const same = mergeRuntimeConfig(base, { flags: { radio_playback: { enabled: true } } });
+    expect(runtimeConfigsEqual(base, same)).toBe(true);
+    const changed = mergeRuntimeConfig(base, { maintenance: { enabled: true } });
+    expect(runtimeConfigsEqual(base, changed)).toBe(false);
+  });
+
+  it('drops the retired text-request token quota from legacy stored configs without losing other settings', () => {
+    const legacy = {
+      flags: {
+        radio_playback: { enabled: false },
+        text_song_request: {
+          enabled: false,
+          mode: 'library_match',
+          max_per_token_per_day: 5,
+        },
+      },
+      maintenance: { enabled: true, message: 'Legacy config preserved' },
+    };
+    const parsed = parseStoredRuntimeConfig(legacy);
+    expect(parsed.flags.text_song_request).toEqual({ enabled: false, mode: 'library_match' });
+    expect(parsed.flags.radio_playback.enabled).toBe(false);
+    expect(parsed.maintenance).toEqual({ enabled: true, message: 'Legacy config preserved' });
+    expect(parsed.flags.text_song_request).not.toHaveProperty('max_per_token_per_day');
+    const response = buildConfigResponse({
+      runtime: parsed,
+      flagsVersion: 7,
+      workerOnline: false,
+      modelProvider: 'ace_music_v1_flash',
+      nowMs: 1,
+    });
+    expect(response.flags.text_song_request).toEqual({ enabled: false, mode: 'library_match' });
+    expect(response.flags.text_song_request).not.toHaveProperty('max_per_token_per_day');
   });
 
   it('validates optional app store URLs (empty or absolute https only)', () => {

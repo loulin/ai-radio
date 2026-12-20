@@ -17,7 +17,7 @@ import { copyFile, mkdir, writeFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { Pool } from 'pg';
 import { parseStoredRuntimeConfig, type MaintenanceConfig } from '../modules/launch/launch-config';
-import { buildFallbackCycle } from '../modules/launch/launch-timeline-pure';
+import { buildEligibleFallbackCycle } from '../modules/launch/launch-timeline-pure';
 import { audioPathForTrack, type LaunchFallbackTrack } from '../modules/launch/launch.types';
 
 interface CliOptions {
@@ -299,10 +299,13 @@ async function main(): Promise<void> {
       if (stateRes.rows.length > 0) scheduleVersion = Number(stateRes.rows[0].schedule_version);
       const segmentSelect = `SELECT s.track_id, t.title, t.caption, t.duration_sec::float8 AS duration_sec,
                                     s.started_at_ms, s.ends_at_ms
-                             FROM launch_schedule_segments s JOIN tracks t ON t.id = s.track_id`;
+                             FROM launch_schedule_segments s
+                             JOIN tracks t ON t.id = s.track_id
+                             LEFT JOIN launch_track_takedowns k ON k.track_id = s.track_id`;
       const currentRes = await pool.query<SegmentRecord>(
         `${segmentSelect}
          WHERE s.started_at_ms <= $1 AND s.ends_at_ms > $1
+           AND k.track_id IS NULL AND t.audio_status = 'available'
          ORDER BY s.started_at_ms DESC LIMIT 1`,
         [nowMs],
       );
@@ -311,6 +314,7 @@ async function main(): Promise<void> {
         const futureRes = await pool.query<SegmentRecord>(
           `${segmentSelect}
            WHERE s.started_at_ms >= $1
+             AND k.track_id IS NULL AND t.audio_status = 'available'
            ORDER BY s.started_at_ms ASC`,
           [Number(current.ends_at_ms)],
         );
@@ -321,7 +325,9 @@ async function main(): Promise<void> {
     }
 
     const meta = new Map<string, { id: string; title: string; caption: string; duration_sec: number }>();
+    const eligibleTrackIds = new Set<string>();
     for (const track of tracks) {
+      eligibleTrackIds.add(track.id);
       meta.set(track.id, {
         id: track.id,
         title: track.title,
@@ -329,26 +335,14 @@ async function main(): Promise<void> {
         duration_sec: track.duration_sec,
       });
     }
-    if (current) {
-      meta.set(current.track_id, {
-        id: current.track_id,
-        title: current.title,
-        caption: current.caption,
-        duration_sec: Number(current.duration_sec),
-      });
-    }
-    for (const segment of future) {
-      meta.set(segment.track_id, {
-        id: segment.track_id,
-        title: segment.title,
-        caption: segment.caption,
-        duration_sec: Number(segment.duration_sec),
-      });
-    }
-    const cycleIds = buildFallbackCycle({
+    // Metadata was populated from the eligible library query only. Do not
+    // re-add current/future segments here: a stale/taken-down segment id must
+    // not re-enter fallback.json or shift the cycle cursor.
+    const cycleIds = buildEligibleFallbackCycle({
       currentTrackId: current ? current.track_id : null,
       futureTrackIds: future.map((segment) => segment.track_id),
       rotationTrackIds: tracks.map((track) => track.id),
+      eligibleTrackIds,
     });
     const fallbackTracks: LaunchFallbackTrack[] = cycleIds
       .map((id) => meta.get(id))

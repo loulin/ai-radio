@@ -8,7 +8,7 @@
 | 项目 | 当前值 / 约束 | 来源 |
 | :--- | :--- | :--- |
 | Flutter / Dart | Flutter 3.44.8 stable，Dart 3.12.2；`environment.sdk: ^3.12.2` | `flutter --version`、`pubspec.yaml` |
-| 应用身份 | `name: ai_radio`，显示名 `Midnight FM`；`version: 1.0.0+1`；Android applicationId `com.midnightfm.ai_radio` | `pubspec.yaml`、`android/app/build.gradle.kts` |
+| 应用身份 | `name: ai_radio`，显示名 `Midnight FM`；`version: 1.0.0+1`；Android applicationId `org.lodejs.radio` | `pubspec.yaml`、`android/app/build.gradle.kts` |
 | 平台基线 | iOS 15.0；Android compile / min / target 使用 Flutter 默认值 | `ios/Podfile`、`ios/Runner.xcodeproj`、`android/app/build.gradle.kts` |
 | 状态与依赖注入 | `flutter_riverpod ^3.5.0` | `pubspec.yaml` |
 | HTTP | `dio ^5.11.1` | `pubspec.yaml`；`DioLaunchTransport` |
@@ -92,7 +92,7 @@ REST 根为 bootstrap 的 `apiOrigin`；所有 `/v1` 响应为 `Cache-Control: n
 | GET | `/v1/requests/:id` | `Authorization: Bearer <guest_token>` | 仅 token 自己的请求；返回同一 `LaunchRequestResponse` 及当前 `request.status` / 队列 / ETA。App 只对 `outcome=queued` 的结果每 9 s 轮询，最多 120 次（约 18 分钟），遇 `scheduled` / `completed` / `failed` 或其他 outcome 停止 |
 | POST | `/v1/report` | 可选 guest；App 会带 Bearer | Body：`reason` ∈ `copyright, sexual_content, hate_harassment, violence, misinformation, other`；可选 `track_id`、`request_id`（UUID）、`details`（≤1000 字符）。返回 201 `{id,status:'received',created_at}`；受 IP 限流（`REPORT_RATE_LIMITED`） |
 
-`GET /v1/station/now` 的 `200` body（`schema_version=1`）：`server_time_ms`、`schedule_version`、`track{id, track_no, title, caption, duration_sec, is_ai_generated, audio_path, audio_path_opus}`、`started_at_ms`、`offset_sec`、`ends_at_ms`、`next_track{id,title}|null`、`next_track_id|null`。`offset_sec = clamp((server_time_ms - started_at_ms) / 1000, 0, duration)`；`audio_path` 形如 `/tracks/<uuid>.m4a`。服务端保证动态重排保留当前段并只替换尚未开始的 segment，所以客户端同 track 的轮询不能重启音频，只把更高 `schedule_version` 存为 pending，到边界才应用。
+`GET /v1/station/now` 的 `200` body（`schema_version=1`）：`server_time_ms`、`schedule_version`、`track{id, track_no, title, caption, duration_sec, is_ai_generated, audio_path, audio_path_opus}`、`started_at_ms`、`offset_sec`、`ends_at_ms`、`next_track`、`next_track_id`、`upcoming_tracks`。`next_track` 是下一段完整可播对象（与 `upcoming_tracks[0]` 相同，末尾为 `null`）；`upcoming_tracks` 最多返回后续 2 段，每段包含当前 track 的全部字段以及 `started_at_ms`、`ends_at_ms`。`offset_sec = clamp((server_time_ms - started_at_ms) / 1000, 0, duration)`；`audio_path` 形如 `/tracks/<uuid>.m4a`。服务端保证动态重排保留当前段并只替换尚未开始的 segment，所以客户端同 track 的轮询不能重启当前音频，只更新下一首原生队列：将未播尾项热替换为最新 `upcoming_tracks`；当前段本身不变。
 
 ### 3.1 CDN / fallback 契约
 
@@ -133,7 +133,7 @@ REST 根为 bootstrap 的 `apiOrigin`；所有 `/v1` 响应为 `Cache-Control: n
 
 ### 5.1 平台配置要点
 
-- Android：`AndroidManifest.xml` 声明 `INTERNET`、`MODIFY_AUDIO_SETTINGS`、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`；`RECORD_AUDIO` 用 `tools:node="remove"` 明确移除，且没有 `uses-feature android.hardware.microphone`。`com.ryanheise.audioservice.AudioService` 注册 `foregroundServiceType=mediaPlayback`，`MediaButtonReceiver` 注册 `MEDIA_BUTTON`。`res/xml/network_security_config.xml` 的 base 禁止明文，仅 localhost / 127.0.0.1 / 10.0.2.2 例外。通知渠道 id 为 `com.midnightfm.ai_radio.playback`，小图标 `drawable/ic_stat_midnight_fm`，通知色 `0xFFC46A3C`。
+- Android：`AndroidManifest.xml` 声明 `INTERNET`、`MODIFY_AUDIO_SETTINGS`、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`；`RECORD_AUDIO` 用 `tools:node="remove"` 明确移除，且没有 `uses-feature android.hardware.microphone`。`com.ryanheise.audioservice.AudioService` 注册 `foregroundServiceType=mediaPlayback`，`MediaButtonReceiver` 注册 `MEDIA_BUTTON`。`res/xml/network_security_config.xml` 的 base 禁止明文，仅 localhost / 127.0.0.1 / 10.0.2.2 例外。通知渠道 id 为 `org.lodejs.radio.playback`，小图标 `drawable/ic_stat_midnight_fm`，通知色 `0xFFC46A3C`。
 - iOS：`Info.plist` 含 `UIBackgroundModes: audio`，`NSAllowsLocalNetworking=true`，没有 `NSMicrophoneUsageDescription`；`Podfile` 的 `platform :ios, '15.0'` 与工程 deployment target 均为 15.0。
 - 资源：`assets/images/` 包含背景与 `media_art_{lamp,city,forest}.jpg`；字体是仓库内静态文件（Noto Serif SC / Noto Sans SC / Inter）。无运行时字体 / 封面下载。
 
@@ -162,7 +162,7 @@ iOS 模拟器可直接用 `127.0.0.1` 访问宿主。E2E 从 `LaunchRadioApp` �
 ### 5.3 已执行的静态与测试证据（2026-12-19 文档复核）
 
 - `flutter analyze --no-pub`：`No issues found!`。
-- `flutter test --no-pub --reporter=compact`：`+240: All tests passed!`。这是当前 lean-launch 测试与 App Store 配置回归的完整套件数。
+- `flutter test --no-pub --reporter=compact`：`+256: All tests passed!`。这是当前 lean-launch 测试与 App Store 配置回归的完整套件数。
 - 真机 / 模拟器2026-12-19 内部设备验证记录（未随仓库分发）；未完成的手工项见 `qa-plan.md`。
 
 ## 6. 交付状态与已知边界

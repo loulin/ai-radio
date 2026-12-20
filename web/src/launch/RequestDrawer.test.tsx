@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { REQUEST_POLL_MS, RequestDrawer } from './RequestDrawer';
+import { REQUEST_POLL_MAX_ATTEMPTS, REQUEST_POLL_MS, RequestDrawer } from './RequestDrawer';
 import { GuestSession } from './session';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -34,6 +34,12 @@ function scheduledResponse(position = 1): Record<string, unknown> {
   };
 }
 
+function completedResponse(position = 1): Record<string, unknown> {
+  const base = scheduledResponse(position);
+  const request = base.request as Record<string, unknown>;
+  return { ...base, request: { ...request, status: 'completed' } };
+}
+
 let container: HTMLDivElement;
 let root: Root | null = null;
 let fetchMock: ReturnType<typeof vi.fn>;
@@ -58,16 +64,16 @@ async function waitFor(condition: () => boolean, tries = 80): Promise<void> {
   throw new Error('waitFor timed out');
 }
 
-async function mount(): Promise<void> {
+async function mount(pollMs = TEST_POLL_MS): Promise<void> {
   await act(async () => {
     root?.render(
       <RequestDrawer
         apiOrigin="http://127.0.0.1:3300"
         webOrigin="http://127.0.0.1:3320"
-        flag={{ enabled: true, mode: 'library_match', max_per_token_per_day: 5 }}
+        flag={{ enabled: true, mode: 'library_match' }}
         session={session}
         onClose={onClose as unknown as () => void}
-        pollMs={TEST_POLL_MS}
+        pollMs={pollMs}
       />,
     );
   });
@@ -125,14 +131,56 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
+describe('RequestDrawer bounded polling and terminal completed status', () => {
+  it('stops after 120 automatic checks and offers a manual recheck', async () => {
+    for (let index = 0; index < REQUEST_POLL_MAX_ATTEMPTS; index += 1) {
+      statusQueue.push(() => json(queuedResponse()));
+    }
+    await mount(1);
+    await fillPrompt('A slow song for the last train home');
+    await submit();
+    await waitFor(() => container.querySelector('[data-testid="request-result"]') !== null);
+    await waitFor(() => container.querySelector('[data-testid="request-poll-exhausted"]') !== null, 400);
+    expect(statusCalls).toBe(REQUEST_POLL_MAX_ATTEMPTS);
+    const exhausted = container.querySelector('[data-testid="request-poll-exhausted"]')?.textContent ?? '';
+    expect(exhausted).toContain('Automatic updates are paused');
+    expect(exhausted).toContain('try again manually');
+    expect(exhausted).not.toContain('Trying again in a moment');
+    await flush(20);
+    expect(statusCalls).toBe(REQUEST_POLL_MAX_ATTEMPTS);
+
+    statusQueue.push(() => json(completedResponse()));
+    const retry = container.querySelector<HTMLButtonElement>('[data-testid="request-poll-retry"]') as HTMLButtonElement;
+    await act(async () => { retry.click(); });
+    await waitFor(() => container.querySelector('[data-testid="request-result-title"]')?.textContent === 'Scheduled.');
+    expect(statusCalls).toBe(REQUEST_POLL_MAX_ATTEMPTS + 1);
+    expect(container.querySelector('[data-testid="request-result"]')?.getAttribute('data-request-status')).toBe('completed');
+    expect(container.querySelector('[data-testid="request-poll-exhausted"]')).toBeNull();
+    await flush(20);
+    expect(statusCalls).toBe(REQUEST_POLL_MAX_ATTEMPTS + 1);
+  });
+
+  it('treats completed as terminal and shows the scheduled confirmation', async () => {
+    statusQueue = [() => json(completedResponse())];
+    await mount();
+    await fillPrompt('Rain on a city window at 3am');
+    await submit();
+    await waitFor(() => container.querySelector('[data-testid="request-result-title"]')?.textContent === 'Scheduled.');
+    expect(container.querySelector('[data-testid="request-result"]')?.getAttribute('data-request-status')).toBe('completed');
+    expect(statusCalls).toBe(1);
+    await flush(TEST_POLL_MS * 3);
+    expect(statusCalls).toBe(1);
+  });
+});
+
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   root = null;
   vi.unstubAllGlobals();
 });
 
-describe('RequestDrawer copy and advanced options', () => {
-  it('is simply titled Request a song, has a short human intro, no upfront quota copy and minimal optional fields', async () => {
+describe('RequestDrawer copy and prompt-only fields', () => {
+  it('is simply titled Request a song, has a short human intro, no upfront quota copy and no dead options', async () => {
     await mount();
     const drawer = container.querySelector('[data-testid="request-drawer"]') as HTMLElement;
     const text = drawer.textContent ?? '';
@@ -143,18 +191,27 @@ describe('RequestDrawer copy and advanced options', () => {
     expect((container.querySelector('[data-testid="request-submit"]') as HTMLButtonElement).disabled).toBe(true);
     expect(container.querySelectorAll('.launch-idea-chip')).toHaveLength(3);
     expect(text).not.toContain('Style or voice');
+    expect(text).not.toContain('More options');
+    expect(text).not.toContain('All optional');
+    expect(text).not.toContain('Length');
+    expect(container.querySelector('[data-testid="request-more"]')).toBeNull();
+    expect(container.querySelector('[data-testid="request-style"]')).toBeNull();
+    expect(container.querySelector('[data-testid="request-language"]')).toBeNull();
+    expect(container.querySelector('[data-testid="request-duration"]')).toBeNull();
+    expect(container.querySelector('#request-advanced')).toBeNull();
+  });
 
-    const more = container.querySelector<HTMLButtonElement>('[data-testid="request-more"]') as HTMLButtonElement;
-    expect(more.textContent).toContain('More options');
-    await act(async () => { more.click(); });
-    const expanded = container.querySelector('[data-testid="request-drawer"]')?.textContent ?? '';
-    expect(expanded).toContain('All optional');
-    expect(expanded).toContain('Style or voice');
-    expect(expanded).toContain('Language');
-    expect(expanded).toContain('Length');
-    expect(container.querySelector('[data-testid="request-style"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="request-language"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="request-duration"]')).not.toBeNull();
+  it('submits literally only the trimmed prompt and keeps the idempotency key', async () => {
+    await mount();
+    await act(async () => {
+      (container.querySelectorAll<HTMLButtonElement>('.launch-idea-chip')[0]).click();
+    });
+    await submit();
+    await waitFor(() => container.querySelector('[data-testid="request-result"]') !== null);
+    expect(postInits).toHaveLength(1);
+    expect(JSON.parse(String(postInits[0]?.body))).toEqual({ prompt: 'A slow song for the last train home' });
+    expect(Object.keys(JSON.parse(String(postInits[0]?.body)) as Record<string, unknown>)).toEqual(['prompt']);
+    expect(new Headers(postInits[0]?.headers).get('Idempotency-Key')).toBeTruthy();
   });
 });
 

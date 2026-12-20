@@ -310,7 +310,7 @@ error ──每 15s 自动 / Try again──→ loading 或 retry → …
 - Liked：On Air 爱心或 Library 行爱心切换；存 `SavedTrack` 快照（id, title, caption, durationSec, audioPath, isAiGenerated, trackNo 可空）；无上限；新前。SharedPreferences keys `ai_radio_local_favourites_v1` / `ai_radio_local_recent_v1`。读取严格解析、跳过损坏/重复。
 - Recent：`_onSecond` 每秒读 timeline；仅 `timeline.isPlaying && hasTrack` 才累计；同一 track id 连续累计到 `localLibraryRecentThreshold`（5s）→ `addRecent`（id 去重、前置、截断 20）。暂停/切歌/无 track 清计数。Web 阈值 3000ms 且要求 phase `playing`。
 - 写入只影响本设备；未登录、未同步、不发网络。
-- 从 On Air（`SavedTrack.fromTimeline`）写入的快照没有 `trackNo`；UI 仍拼 `#0`（`SavedTrack.toLibraryTrack` 把 null 归 0）。已知缺陷，见 [prd §11](./prd.md#11-已知缺口与建议开放问题) 13。
+- 从 On Air（`SavedTrack.fromTimeline`）写入的快照没有 `trackNo`；本地书架仅在存在有效序号时显示 `#序号`，缺失时不补造 `#0`。
 - 本地书架行同样有 `Request`、爱心、`Report`；无数据回收/清空的 UI 按钮（控制器有 `clearRecent` 但未暴露）。
 
 ## 9. 分享与分享落地
@@ -407,7 +407,7 @@ error ──每 15s 自动 / Try again──→ loading 或 retry → …
 | 顶层 IA | Welcome → 3 底部 tabs + sheets | Welcome → On Air + side drawers（Request/Library/Settings），无 tabs；`?track=` 走 TrackLanding |
 | Welcome | `Midnight FM` + `A late-night station for the quiet hours. Songs for the long way home.` | `Stay a little longer.` + `An AI late-night station for the quiet hours. One song after another, made by machines.`；Wordmark `A RADIO FOR THE HOURS BETWEEN` |
 | Welcome 记忆 | 已确认记住，下次自动进主壳/开播 | 仅 React state，不持久化，每次重载要点 `Start listening` |
-| Request 可选项 | prompt + 3 ideas | prompt + `More options`（`Style or voice` / `Language` / `Length`：No preference / 1 / 1½ / 2 / 3 分钟）；另有 ideas；公开广播提醒 |
+| Request 可选项 | prompt + 3 ideas + 公开广播提醒 | prompt + 3 ideas + 公开广播提醒（不暴露 style/language/length 等未消费选项） |
 | On Air 控件 | 左 mute，中 Play/Pause，右 More；爱心与分享在标题旁 | 左 heart/share/more，中 play，右 mute + volume 滑杆；Request/Library 入口在下方 |
 | More 菜单 | sheet：Share / Sleep timer / Report | popup：Report；睡眠 options 直接嵌在菜单（15/30/60 min；`Stops in MM:SS · fading out` / `Fades out over the last 30 seconds.`）；无独立睡眠 sheet |
 | Library tabs | `Songbook` / `Liked N` / `Recent N` | `Browse` / `Liked` / `Recent`；计数 `N of total`；空/错文案不同 |

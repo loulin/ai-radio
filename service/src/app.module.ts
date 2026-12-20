@@ -5,7 +5,6 @@ import { RoomRealtimeGateway } from './modules/realtime/room-realtime.gateway';
 import { MediaWorkerClient } from './modules/director/infrastructure/media-worker.client';
 import { TrackCatalogService } from './modules/catalog/track-catalog.service';
 import { RadioDirectorService } from './modules/director/radio-director.service';
-import { PrivateRoomsController, RadioPublicController } from './modules/station/radio-public.controller';
 import { LiveBridgeInternalController } from './modules/live-bridge/live-bridge.controller';
 import { LAUNCH_CONTROLLERS, LAUNCH_PROVIDERS } from './modules/launch/launch.module';
 
@@ -24,8 +23,6 @@ class HealthController {
   ],
   controllers: [
     HealthController,
-    RadioPublicController,
-    PrivateRoomsController,
     LiveBridgeInternalController,
     ...LAUNCH_CONTROLLERS,
   ],

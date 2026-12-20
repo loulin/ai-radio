@@ -1,4 +1,5 @@
 import {
+  buildEligibleFallbackCycle,
   buildFallbackCycle,
   computeOffsetSec,
   durationMsFromSec,
@@ -137,6 +138,27 @@ describe('timeline scheduling semantics', () => {
       ['b', 105_000, 3],
     ]);
   });
+
+  it('starts a new window at now when the current segment was removed for takedown', () => {
+    const remainingFuture: ExistingSegment[] = [
+      { trackId: 'a', upcomingId: null, startedAtMs: 2000, endsAtMs: 3000, durationMs: 1000, scheduleVersion: 7 },
+    ];
+    const plan = reschedulePlan({
+      nowMs: 1500,
+      existing: remainingFuture,
+      scheduleVersion: 7,
+      rotation,
+      upcoming: [],
+      segmentCount: 2,
+    });
+    expect(plan.keptCurrent).toBeNull();
+    expect(plan.baseMs).toBe(1500);
+    expect(plan.newVersion).toBe(8);
+    expect(plan.planned.map((s) => [s.trackId, s.startedAtMs, s.scheduleVersion])).toEqual([
+      ['a', 1500, 8],
+      ['b', 101_500, 8],
+    ]);
+  });
 });
 
 describe('fallback cycle', () => {
@@ -159,5 +181,27 @@ describe('fallback cycle', () => {
     expect(
       buildFallbackCycle({ currentTrackId: null, futureTrackIds: [], rotationTrackIds: [] }),
     ).toEqual([]);
+  });
+
+  it('drops taken-down current/future ids before choosing the fallback cursor', () => {
+    const cycle = buildEligibleFallbackCycle({
+      currentTrackId: 'taken-down-current',
+      futureTrackIds: ['taken-down-future', 'b', 'c'],
+      rotationTrackIds: ['a', 'taken-down-current', 'b', 'c'],
+      eligibleTrackIds: new Set(['a', 'b', 'c']),
+    });
+    expect(cycle).not.toContain('taken-down-current');
+    expect(cycle).not.toContain('taken-down-future');
+    expect(cycle.slice(0, 2)).toEqual(['b', 'c']);
+    expect(
+      buildEligibleFallbackCycle({
+        currentTrackId: 'a',
+        futureTrackIds: ['b'],
+        rotationTrackIds: ['a', 'b'],
+        eligibleTrackIds: new Set(['a', 'b']),
+      }),
+    ).toEqual(
+      buildFallbackCycle({ currentTrackId: 'a', futureTrackIds: ['b'], rotationTrackIds: ['a', 'b'] }),
+    );
   });
 });

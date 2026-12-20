@@ -5,7 +5,7 @@
 
 ## 1. 质量门槛
 
-1. 静态与自动测试：`cd products/ai-radio/app && flutter analyze --no-pub` 无 issue；`flutter test --no-pub` 全部通过。2026-12-19 的实测结果是 **240 tests passed**；完整套件只包含当前 lean-launch 测试与 App Store 配置回归测试。
+1. 静态与自动测试：`cd products/ai-radio/app && flutter analyze --no-pub` 无 issue；`flutter test --no-pub` 全部通过。2026-12-19 的实测结果是 **256 tests passed**；完整套件只包含当前 lean-launch 测试与 App Store 配置回归测试。
 2. lean-launch 关键路径在 `test/core/launch/`、`test/core/audio/`、`test/features/launch/` 有自动化：bootstrap / flags / 门禁、时间线、sleep、guest、Liked / Recent、just_audio port、audio_service handler、暂停锁存、封面缓存。
 3. 发布签核必须包含真机验证，而不只是 `flutter test`：Android 真机（已记录基线：Pixel 8 / Android 17 debug APK）与至少一台物理 iPhone；实体扬声器 / 耳机、蓝牙媒体键、来电与路由中断、锁屏控制在 CI 中无法证明。没有完成的项必须写“未验证”，不能写“通过”。
 4. P0 = 0；未关闭的 P1 必须有影响、规避方式与负责人。Round 5 的 Android 系统媒体键 P0 在 Pixel 8 上已通过（2026-12-19 内部设备验证记录，未随仓库分发）；F1（session 激活被拒却仍宣称为 playing）已修复并有回归测试。
@@ -40,8 +40,8 @@
 1. **暂停即锁存**：手动暂停（包括 buffering 中已有曲目时）、外部中断暂停、sleep 到期后，任何异步续体（load / seek / play / poll / boundary / recovery）都不得把 phase 改回 playing 或重启声音；只有显式 Play 才能 `resume()`。
 2. **恢复回直播**：直播 `resume()` 必须重新 `GET /v1/station/now`，按新 offset 加载并播放；禁止用冻结位置继续。暂停处 UI 必须可见 `Play rejoins the live station.`，按钮语义是 Play / Pause，不是 seek。
 3. **进度只读**：进度条、语义标签与系统媒体面都没有 seek / skip；系统 `seek/skip` 请求是 no-op。`Up next` 是文本，没有假 Next 按钮。
-4. **同场不抖动**：同 track、同快照的 15 s 轮询不得重启音频或提前应用更高 schedule version；只有到边界才应用 pending，或 track id 不同才切到新 live offset。
-5. **边界不静音**：250 ms ticker、边界 timer 与 port completed 任一路径都能推进；边界只取一次，失败最多 3 次取 now 后进 fallback；busy-with-track 的 handler 仍报告 playing intent 以保住 Android FGS。
+4. **同场不抖动**：同 track 的 15 s 轮询不得重启当前音频；新 schedule version / `upcoming_tracks` 只热替换当前项之后的未播队列，距边界不足 2.5 s 时跳过并等原生切歌后的轮询再补齐；服务端快照 `started_at_ms` 早于当前队列段时不得回跳，并按 1.6 s 间隔最多补拉 3 次；之后再次排到历史里出现过的同 id 曲目必须按新段正常同步。
+5. **边界不静音**：有后续可播项时由原生队列 `currentIndex` 自动切歌并触发队尾补齐，不 `stop()` / 不重建播放器；watchdog 上限取当前曲目 `durationStream` 上报的原生时长（换曲重置，未上报回退 `duration_sec`），+2.5 s 宽限内不截正在播放的尾奏，元数据结束后的 position 回调不会取消已排 watchdog；若原生到达实际曲末仍未自动推进（物理 iPhone 锁屏实测路径），watchdog 通过 `advanceToNextQueueItem` / `seekToNext` 推动同一原生队列并触发索引更新，不重建播放器；无后续项时 250 ms ticker、边界 timer 与 port completed 任一路径都能推进，边界只取一次，失败最多 3 次取 now 后进 fallback；热替换失败 / 原生队列突变时 controller 的本地队列不得越过原生实际状态；busy-with-track 的 handler 仍报告 playing intent 以保住 Android FGS。
 6. **唯一焦点**：只有一个 `just_audio` player；`handleInterruptions=false`、`handleAudioSessionActivation=false`；只有 `audio_session` 激活 / 失活。中断结束绝不自动恢复。
 7. **失败不伪装**：audio_session 缺失或 `setActive(true)` 返回 false 必须抛错并最终 settle 到 `error`，不得显示 playing / 不得留 playing intent。首次 start 仍按既定策略重试 live、尝试 fallback 后才错误（可短暂 busy，但最终状态必须诚实）。
 8. **sleep 语义**：最后 30 s 用有效音量线性渐弱；到期静音暂停，60 s 后仍须保持暂停且无自动恢复；手动 Play 回直播并恢复音量；取消恢复音量。sleep 状态不持久化。
@@ -114,7 +114,7 @@ cd products/ai-radio/app
 flutter analyze --no-pub
 # No issues found!
 flutter test --no-pub --reporter=expanded
-# +240: All tests passed!
+# +256: All tests passed!
 ```
 
-同次复核还运行了 Web 测试（21 个文件 / 174 项通过）与 `pnpm typecheck`，并完成 Android debug APK 与 iOS 模拟器构建；最终 APK 重装后验证过一键播放、通知 artwork 与媒体键的当日内部记录（未随仓库分发）。这些结果只对应 2026-12-19 快照；其他开发机/机器请按第 5、第 7 节命令重跑，未验证项如第 5.2 节所列。
+同次复核还运行了 Web 测试（21 个文件 / 197 项通过）与 `pnpm typecheck`，并完成 Android debug APK 与 iOS 模拟器构建；最终 APK 重装后验证过一键播放、通知 artwork 与媒体键的当日内部记录（未随仓库分发）。这些结果只对应 2026-12-19 快照；其他开发机/机器请按第 5、第 7 节命令重跑，未验证项如第 5.2 节所列。

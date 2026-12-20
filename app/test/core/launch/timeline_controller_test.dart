@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_radio/src/core/launch/guest_session.dart';
@@ -25,6 +26,20 @@ class MutableTransport implements LaunchTransport {
 
   List<String> get paths =>
       requests.map((LaunchHttpRequest r) => r.uri.path).toList();
+}
+
+class _FailLiveOncePort extends FakeTimelineAudioPort {
+  bool failLiveLoad = false;
+
+  @override
+  Future<void> load(String url, {double volume = 1.0}) async {
+    if (failLiveLoad && !url.contains('/fallback-')) {
+      failLiveLoad = false;
+      loadCount++;
+      throw StateError('live source rejected');
+    }
+    return super.load(url, volume: volume);
+  }
 }
 
 const String _trackA = '11111111-1111-4111-8111-111111111111';
@@ -94,10 +109,11 @@ _Harness _makeHarness({
   required Future<LaunchHttpResponse> Function(LaunchHttpRequest request)
   handler,
   Map<String, Object>? prefs,
+  FakeTimelineAudioPort? port,
 }) {
   SharedPreferences.setMockInitialValues(prefs ?? <String, Object>{});
   final MutableTransport transport = MutableTransport(handler);
-  final FakeTimelineAudioPort port = FakeTimelineAudioPort();
+  final FakeTimelineAudioPort audioPort = port ?? FakeTimelineAudioPort();
   final ProviderContainer container = ProviderContainer(
     overrides: [
       launchEnvironmentProvider.overrideWithValue(
@@ -110,12 +126,12 @@ _Harness _makeHarness({
         FakeBootstrapFetcher((Uri url) async => bootstrapJson()),
       ),
       launchTransportProvider.overrideWithValue(transport),
-      timelineAudioPortProvider.overrideWithValue(port),
+      timelineAudioPortProvider.overrideWithValue(audioPort),
       guestTokenStorageProvider.overrideWithValue(InMemoryGuestTokenStorage()),
     ],
   );
   addTearDown(container.dispose);
-  return _Harness(container: container, transport: transport, port: port);
+  return _Harness(container: container, transport: transport, port: audioPort);
 }
 
 void main() {
@@ -532,6 +548,123 @@ void main() {
         anyOf(TimelinePhase.fallback, TimelinePhase.buffering),
       );
     });
+
+    test(
+      'a poll that returns after a boundary cannot overwrite the boundary clock',
+      () async {
+        int nowCalls = 0;
+        final Completer<LaunchHttpResponse> latePoll =
+            Completer<LaunchHttpResponse>();
+        final _Harness h = _makeHarness(
+          handler: (LaunchHttpRequest request) async {
+            if (request.uri.path == '/v1/station/now') {
+              nowCalls++;
+              if (nowCalls == 1) {
+                return jsonResponse(
+                  200,
+                  _nowA(
+                    serverTimeMs: 1000000,
+                    offsetMs: 199000,
+                    durationSec: 200,
+                  ),
+                );
+              }
+              if (nowCalls == 2) return latePoll.future;
+              if (nowCalls == 3) {
+                return jsonResponse(
+                  200,
+                  _nowB(
+                    serverTimeMs: 2000000,
+                    scheduleVersion: 46,
+                    offsetMs: 9000,
+                    durationSec: 100,
+                  ),
+                );
+              }
+              throw LaunchApiException.network();
+            }
+            if (request.uri.path == '/manifests/fallback.json') {
+              return jsonResponse(200, fallbackManifestJson(epochMs: 0));
+            }
+            return jsonResponse(404, <String, dynamic>{'title': 'Not found'});
+          },
+        );
+        await h.controller.start();
+        expect(h.state.trackId, _trackA);
+
+        // Start a poll whose response will arrive after the boundary completes.
+        final Future<void> poll = h.controller.onAppResumed();
+        await _settle(20);
+        h.port.emitCompleted();
+        await _settle(120);
+        expect(h.state.trackId, _trackB);
+        expect(h.state.phase, TimelinePhase.playing);
+
+        // The stale poll carries a much later server clock. It must not commit.
+        latePoll.complete(
+          jsonResponse(
+            200,
+            _nowA(serverTimeMs: 9000000, offsetMs: 1000, durationSec: 200),
+          ),
+        );
+        await poll;
+        await _settle(60);
+        expect(h.state.trackId, _trackB);
+
+        // Force fallback without another successful /now so the fallback clock
+        // choice exposes whether the stale sample overwrote the boundary clock.
+        h.port.emitError('clock probe');
+        await _settle(900);
+        expect(h.state.source, TimelineSource.fallback);
+        expect(h.state.trackId, 'fallback-b');
+        expect(h.state.positionSec, greaterThan(9));
+        expect(h.state.positionSec, lessThan(14));
+      },
+    );
+
+    test(
+      'failed live recovery restores playback from the backup clock',
+      () async {
+        bool nowAvailable = false;
+        final _FailLiveOncePort port = _FailLiveOncePort();
+        final _Harness h = _makeHarness(
+          port: port,
+          handler: (LaunchHttpRequest request) async {
+            if (request.uri.path == '/v1/station/now') {
+              if (!nowAvailable) throw LaunchApiException.network();
+              return jsonResponse(200, _nowA(offsetMs: 40000));
+            }
+            if (request.uri.path == '/manifests/fallback.json') {
+              return jsonResponse(200, fallbackManifestJson(epochMs: 0));
+            }
+            return jsonResponse(404, <String, dynamic>{'title': 'Not found'});
+          },
+        );
+        await h.controller.start();
+        expect(h.state.phase, TimelinePhase.fallback);
+        expect(port.playing, isTrue);
+        final int loadsAfterFallback = port.loadCount;
+
+        nowAvailable = true;
+        port.failLiveLoad = true;
+        await h.controller.onAppResumed();
+
+        expect(port.failLiveLoad, isFalse, reason: 'live load was attempted');
+        expect(h.state.source, TimelineSource.fallback);
+        expect(h.state.phase, TimelinePhase.fallback);
+        expect(h.state.isFallbackFromLive, isTrue);
+        expect(port.loadedUrls.last, contains('/fallback-'));
+        expect(port.loadCount, greaterThan(loadsAfterFallback + 1));
+        expect(port.playing, isTrue);
+        expect(h.state.errorMessage, isNull);
+
+        // The restored backup keeps playing and a later poll can still recover.
+        await h.controller.onAppResumed();
+        expect(h.state.source, TimelineSource.live);
+        expect(h.state.phase, TimelinePhase.playing);
+        expect(port.playing, isTrue);
+      },
+    );
 
     test(
       'recovers from fallback to live on resume when now becomes available',

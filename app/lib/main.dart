@@ -29,7 +29,7 @@ Future<void> _initAudioService(ProviderContainer container) async {
     final RadioAudioHandler handler = await AudioService.init(
       builder: () => RadioAudioHandler(container: container),
       config: const AudioServiceConfig(
-        androidNotificationChannelId: 'com.midnightfm.ai_radio.playback',
+        androidNotificationChannelId: 'org.lodejs.radio.playback',
         androidNotificationChannelName: 'Midnight FM playback',
         androidNotificationChannelDescription: 'Live radio playback',
         androidNotificationIcon: 'drawable/ic_stat_midnight_fm',

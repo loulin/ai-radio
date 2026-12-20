@@ -154,10 +154,9 @@ class LaunchSleepTimerSheet extends ConsumerWidget {
               for (final int minutes in launchSleepTimerMinutes)
                 _SleepOptionRow(
                   key: LaunchKeys.sleepTimerOption(minutes),
-                  label: l10n.t(
-                    '{minutes} minutes',
-                    <String, Object?>{'minutes': minutes},
-                  ),
+                  label: l10n.t('{minutes} minutes', <String, Object?>{
+                    'minutes': minutes,
+                  }),
                   palette: palette,
                   onTap: () => unawaited(
                     controller.setSleepTimer(Duration(minutes: minutes)),
@@ -197,10 +196,8 @@ class _SleepOptionRow extends StatelessWidget {
     final AppLocalizations l10n = AppLocalizations.of(context);
     return Semantics(
       button: true,
-      label: l10n.t(
-        'Sleep timer {label}',
-        <String, Object?>{'label': label},
-      ),
+      onTap: onTap,
+      label: l10n.t('Sleep timer {label}', <String, Object?>{'label': label}),
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,

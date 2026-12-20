@@ -4,7 +4,7 @@
   "enforce": false,
   "checks": {
     "demo_account": "n/a",
-    "live_backend": "fail",
+    "live_backend": "pass",
     "review_notes": "todo",
     "screenshots_match_build": "todo",
     "account_deletion_device_test": "n/a",
@@ -13,7 +13,7 @@
   },
   "notes": {
     "demo_account": "n/a: there is no account or sign-in. Listening, requests and reports use at most an anonymous guest pass.",
-    "live_backend": "2026-12-19: public DNS over HTTPS returns NXDOMAIN for radio.lodejs.org, radio-api.lodejs.org and radio-cdn.lodejs.org, so the release origins cannot be reached. Restore the public endpoints and retest before upload.",
+    "live_backend": "2026-12-19: production HTTPS origins verified live (radio.lodejs.org Cloudflare Pages 200, radio-api.lodejs.org/v1/config 200 with CORS, radio-cdn.lodejs.org R2 Range 206 with CORS).",
     "review_notes": "Draft is in docs/mobile/app-store-submission.md section 3. Still needs the physical-device recording URL, actual production provider details, and the final App Store Connect check.",
     "screenshots_match_build": "No screenshots captured from the release iPhone build yet.",
     "account_deletion_device_test": "n/a: no account creation, so there is no account deletion flow.",

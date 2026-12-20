@@ -6,7 +6,6 @@ export const COUNTER_SCOPES = {
   sessionIssue: 'session_issue',
   requestIp: 'request_ip',
   reportIp: 'report_ip',
-  tokenTextRequest: 'token_text_request',
   tokenLiveGeneration: 'token_live_generation',
   globalLiveGeneration: 'global_live_generation',
 } as const;

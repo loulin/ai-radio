@@ -713,6 +713,67 @@ void main() {
   );
 
   test(
+    'a late external paused event during load latches paused until Play',
+    () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final _GatedLoadPort port = _GatedLoadPort();
+      final _RecordingTransport transport = _RecordingTransport(
+        () async => jsonResponse(200, _nowA()),
+      );
+      final ProviderContainer container = _makeContainer(
+        transport: transport,
+        port: port,
+      );
+      addTearDown(container.dispose);
+      final RadioAudioHandler handler = RadioAudioHandler(container: container);
+      final subscription = attachRadioAudioHandler(container, handler);
+      addTearDown(subscription.close);
+      final TimelineController controller = container.read(
+        timelineControllerProvider.notifier,
+      );
+      TimelineState state() => container.read(timelineControllerProvider);
+
+      final Future<void> startFuture = controller.start();
+      try {
+        await _waitFor(
+          () => port.loadCalls == 1 && state().hasTrack,
+          'controller to await port.load',
+        );
+        final int requestsBeforeEvent = transport.nowRequests;
+        port.emitExternalPause();
+        await _settle();
+        expect(state().phase, TimelinePhase.paused);
+        expect(handler.playbackState.value.playing, isFalse);
+
+        port.loadGate.complete();
+        await startFuture;
+        await _settle();
+        expect(state().phase, TimelinePhase.paused);
+        expect(port.seeks, isEmpty);
+        expect(port.playing, isFalse);
+
+        await controller.onAppResumed();
+        await _settle();
+        expect(state().phase, TimelinePhase.paused);
+        expect(port.loadCount, 1);
+        expect(transport.nowRequests, requestsBeforeEvent);
+
+        await handler.play();
+        await _waitFor(
+          () => state().phase == TimelinePhase.playing,
+          'explicit Play to rejoin after external pause',
+        );
+        expect(transport.nowRequests, requestsBeforeEvent + 1);
+        expect(port.loadCount, 2);
+        expect(port.playing, isTrue);
+      } finally {
+        if (!port.loadGate.isCompleted) port.loadGate.complete();
+        await startFuture;
+      }
+    },
+  );
+
+  test(
     'initial start with a rejecting port.play ends in explicit error, never playing',
     () async {
       SharedPreferences.setMockInitialValues(<String, Object>{});

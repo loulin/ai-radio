@@ -10,7 +10,7 @@ import {
 import type { Request } from 'express';
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
-import { LaunchConfigService } from './launch-config.service';
+import { LaunchConfigService, type EffectiveLaunchConfig } from './launch-config.service';
 import { LaunchDbService, acquireLaunchLock } from './launch-db.service';
 import {
   COUNTER_SCOPES,
@@ -262,6 +262,53 @@ export class LaunchRequestService {
     return res.rows.length > 0 ? res.rows[0].result_json : null;
   }
 
+  /**
+   * Starts a new-request attempt in the caller's transaction. Replay and
+   * feature checks precede quota; the quota increment uses the same client so
+   * any later rollback also rolls back the daily counter.
+   */
+  private async beginNewRequestAttempt(
+    client: PoolClient,
+    req: Request,
+    tokenId: string,
+    idempotencyKey: string | null,
+  ): Promise<
+    | { kind: 'replay'; response: LaunchRequestResponse }
+    | { kind: 'new'; effective: EffectiveLaunchConfig; txNow: number }
+  > {
+    await acquireLaunchLock(client);
+    const replay = await this.findIdempotent(client, tokenId, idempotencyKey);
+    if (replay) return { kind: 'replay', response: replay };
+
+    const effective = await this.config.getEffective(client);
+    if (!effective.runtime.flags.text_song_request.enabled) {
+      throw new ForbiddenException({
+        code: 'FEATURE_DISABLED',
+        message: 'Text song requests are currently disabled.',
+      });
+    }
+
+    const txNow = Date.now();
+    const ipHash = await this.auth.hashIpForScope(req, 'request', txNow);
+    const ipLimit = await this.usage.consume(
+      COUNTER_SCOPES.requestIp,
+      ipHash,
+      REQUEST_LIMIT_PER_IP_PER_DAY,
+      txNow,
+      client,
+    );
+    if (!ipLimit.allowed) {
+      throw new HttpException(
+        {
+          code: 'IP_RATE_LIMITED',
+          message: 'Too many song requests from this network today. Please try again tomorrow.',
+        },
+        429,
+      );
+    }
+    return { kind: 'new', effective, txNow };
+  }
+
   private async libraryMatchTx(
     client: PoolClient,
     params: {
@@ -420,7 +467,6 @@ export class LaunchRequestService {
     guest: { tokenId: string },
     body: unknown,
   ): Promise<LaunchRequestResponse> {
-    const nowMs = Date.now();
     const rawIdempotencyKey = req.header('idempotency-key') ?? undefined;
     const idempotencyParsed = parseIdempotencyKey(rawIdempotencyKey);
     if (!idempotencyParsed.ok) {
@@ -431,32 +477,7 @@ export class LaunchRequestService {
     }
     const idempotencyKey = idempotencyParsed.value;
 
-    // Step 1: per-IP daily rate limit (consumed before idempotency lookup).
-    const ipHash = await this.auth.hashIpForScope(req, 'request', nowMs);
-    const ipLimit = await this.usage.consume(
-      COUNTER_SCOPES.requestIp,
-      ipHash,
-      REQUEST_LIMIT_PER_IP_PER_DAY,
-      nowMs,
-    );
-    if (!ipLimit.allowed) {
-      throw new HttpException(
-        {
-          code: 'IP_RATE_LIMITED',
-          message: 'Too many song requests from this network today. Please try again tomorrow.',
-        },
-        429,
-      );
-    }
-
-    // Step 1 (continued): feature flag, then input validation + content filter.
-    const preConfig = await this.config.getEffective();
-    if (!preConfig.runtime.flags.text_song_request.enabled) {
-      throw new ForbiddenException({
-        code: 'FEATURE_DISABLED',
-        message: 'Text song requests are currently disabled.',
-      });
-    }
+    // Pure input validation/content filtering happens before any quota touch.
     const parsed = parseLaunchRequest(body);
     if (!parsed.ok) {
       throw new UnprocessableEntityException({ code: parsed.code, message: parsed.message });
@@ -467,20 +488,14 @@ export class LaunchRequestService {
 
     try {
       return await this.db.withTransaction(async (client) => {
-        await acquireLaunchLock(client);
-
-        // Step 2: idempotent replay returns the original stored result_json.
-        const replay = await this.findIdempotent(client, tokenId, idempotencyKey);
-        if (replay) return replay;
-
-        const effective = await this.config.getEffective(client);
-        if (!effective.runtime.flags.text_song_request.enabled) {
-          throw new ForbiddenException({
-            code: 'FEATURE_DISABLED',
-            message: 'Text song requests are currently disabled.',
-          });
-        }
-        const txNow = Date.now();
+        const attempt = await this.beginNewRequestAttempt(
+          client,
+          req,
+          tokenId,
+          idempotencyKey,
+        );
+        if (attempt.kind === 'replay') return attempt.response;
+        const { effective, txNow } = attempt;
 
         // Direct library selection: { track_id: uuid } schedules that exact
         // available, non-taken-down track through the same next-slot path.
@@ -699,12 +714,15 @@ export class LaunchRequestService {
         // The transaction rolled back (including quota reservations); record a
         // degraded fallback in a fresh transaction instead of charging quota.
         return await this.db.withTransaction(async (client) => {
-          await acquireLaunchLock(client);
-          const replay = await this.findIdempotent(client, tokenId, idempotencyKey);
-          if (replay) return replay;
-          const txNow = Date.now();
+          const attempt = await this.beginNewRequestAttempt(
+            client,
+            req,
+            tokenId,
+            idempotencyKey,
+          );
+          if (attempt.kind === 'replay') return attempt.response;
           return this.degradeFallbackTx(client, {
-            nowMs: txNow,
+            nowMs: attempt.txNow,
             tokenId,
             launchRequestId,
             prompt: input.prompt,
@@ -829,39 +847,69 @@ export class LaunchRequestService {
     }
     const nowMs = Date.now();
     const guest = this.auth.optionalGuest(req, nowMs);
-    const ipHash = await this.auth.hashIpForScope(req, 'report', nowMs);
-    const limit = await this.usage.consume(
-      COUNTER_SCOPES.reportIp,
-      ipHash,
-      REPORT_LIMIT_PER_IP_PER_DAY,
-      nowMs,
-    );
-    if (!limit.allowed) {
-      throw new HttpException(
-        {
-          code: 'REPORT_RATE_LIMITED',
-          message: 'Too many reports from this network today. Please try again tomorrow.',
-        },
-        429,
+    return await this.db.withTransaction(async (client) => {
+      if (parsed.value.trackId !== null) {
+        const track = await client.query<{ id: string }>(
+          'SELECT "id" FROM tracks WHERE "id" = $1 LIMIT 1',
+          [parsed.value.trackId],
+        );
+        if (track.rows.length === 0) {
+          throw new NotFoundException({
+            code: 'REPORT_TARGET_NOT_FOUND',
+            message: 'Reported track not found.',
+          });
+        }
+      }
+      if (parsed.value.requestId !== null) {
+        const launchRequest = await client.query<{ id: string }>(
+          'SELECT "id" FROM launch_requests WHERE "id" = $1 LIMIT 1',
+          [parsed.value.requestId],
+        );
+        if (launchRequest.rows.length === 0) {
+          throw new NotFoundException({
+            code: 'REPORT_TARGET_NOT_FOUND',
+            message: 'Reported request not found.',
+          });
+        }
+      }
+
+      const ipHash = await this.auth.hashIpForScope(req, 'report', nowMs);
+      const limit = await this.usage.consume(
+        COUNTER_SCOPES.reportIp,
+        ipHash,
+        REPORT_LIMIT_PER_IP_PER_DAY,
+        nowMs,
+        client,
       );
-    }
-    const inserted = await this.db.query<{ id: string; created_at: Date | string }>(
-      `INSERT INTO launch_reports ("track_id", "request_id", "reason", "details", "guest_token_id", "status")
-       VALUES ($1, $2, $3, $4, $5, 'received')
-       RETURNING "id", "created_at"`,
-      [
-        parsed.value.trackId,
-        parsed.value.requestId,
-        parsed.value.reason,
-        parsed.value.details,
-        guest.tokenId,
-      ],
-    );
-    return {
-      id: inserted[0].id,
-      status: 'received',
-      created_at: new Date(inserted[0].created_at).toISOString(),
-    };
+      if (!limit.allowed) {
+        throw new HttpException(
+          {
+            code: 'REPORT_RATE_LIMITED',
+            message: 'Too many reports from this network today. Please try again tomorrow.',
+          },
+          429,
+        );
+      }
+      const inserted = await client.query<{ id: string; created_at: Date | string }>(
+        `INSERT INTO launch_reports ("track_id", "request_id", "reason", "details", "guest_token_id", "status")
+         VALUES ($1, $2, $3, $4, $5, 'received')
+         RETURNING "id", "created_at"`,
+        [
+          parsed.value.trackId,
+          parsed.value.requestId,
+          parsed.value.reason,
+          parsed.value.details,
+          guest.tokenId,
+        ],
+      );
+      const row = inserted.rows[0];
+      if (!row) throw new Error('Report insert returned no row');
+      return {
+        id: row.id,
+        status: 'received' as const,
+        created_at: new Date(row.created_at).toISOString(),
+      };
+    });
   }
 
   async listLibrary(query: {

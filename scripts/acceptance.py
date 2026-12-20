@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""AI Radio 独立自动化验收脚本（只读/可重复运行，不启动或停止服务）。
+"""HISTORICAL legacy room/PCM acceptance (not the lean-launch acceptance).
 
-覆盖控制面健康、房间快照结构、WebSocket room.snapshot、点歌限流、
-生成队列到播放、媒体 PCM 帧、暂停恢复、麦克风租约互斥、可选并发和 soak。
+This script submits legacy room requests, acquires microphone leases and reads
+PCM. It mutates shared legacy queues and is therefore refused unless the caller
+explicitly opts in with --allow-legacy-writes. That opt-in also requires an
+isolated legacy deployment; lean-launch leaves AI_RADIO_LEGACY_ROOM_API_ENABLED
+disabled and those routes return 410. For launch, verify /v1/config,
+/v1/station/now, /v1/library and CDN Range instead (see container.sh verify).
 
-用法示例：
-    media-worker/.venv/bin/python scripts/acceptance.py --skip-generation
-    media-worker/.venv/bin/python scripts/acceptance.py --timeout 240 --concurrency 5 --soak-seconds 30
+Legacy debugging example (never against a shared/production station):
+    python scripts/acceptance.py --allow-legacy-writes --skip-generation
 """
 
 from __future__ import annotations
@@ -602,6 +605,11 @@ class RoomEventCollector:
 
 class Acceptance:
     def __init__(self, args: argparse.Namespace, endpoints: Endpoints, run_id: str) -> None:
+        if not getattr(args, "allow_legacy_writes", False):
+            raise PermissionError(
+                "Legacy acceptance writes shared queues/mic state; pass --allow-legacy-writes "
+                "against an isolated legacy-enabled deployment to opt in."
+            )
         self.args = args
         self.endpoints = endpoints
         self.run_id = run_id
@@ -1675,8 +1683,9 @@ class Acceptance:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
-            "AI Radio 独立自动化验收：检查控制面/媒体面健康、房间状态结构、room.snapshot、"
-            "同会话点歌 409、生成到播放、PCM 帧、暂停恢复、麦克风租约互斥，以及可选并发和 soak。"
+            "历史 legacy 房间/PCM 验收（会修改共享队列并申请麦克风租约，默认拒绝）。"
+            "仅在隔离的 legacy-enabled 部署上显式传 --allow-legacy-writes 使用；"
+            "lean-launch 请用 scripts/container.sh verify 或针对 /v1 的只读检查。"
         ),
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
@@ -1689,6 +1698,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--soak-seconds", type=float, default=0.0, help="可选 soak 秒数；>0 时持续读取 PCM 并轮询状态")
     parser.add_argument("--session-prefix", default="acceptance", help="X-Client-Session-Id 前缀；每次运行仍会附加唯一 run id")
     parser.add_argument("--cleanup-queued", action="store_true", help="结束后可选取消本脚本创建且仍为 queued 的请求（默认不删除任何请求）")
+    parser.add_argument(
+        "--allow-legacy-writes",
+        action="store_true",
+        help="显式确认允许旧脚本写入共享 legacy 队列/mic；仅对隔离部署使用（默认拒绝）",
+    )
     return parser
 
 
@@ -1719,6 +1733,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     endpoints = validate_args(parser, args)
+    if not args.allow_legacy_writes:
+        print(
+            "拒绝运行：scripts/acceptance.py 是历史 legacy 验收，会提交房间请求、修改共享队列并申请 mic。\n"
+            "默认不写任何数据。仅在隔离的 legacy-enabled 环境显式加 --allow-legacy-writes；\n"
+            "lean-launch 默认关闭 legacy 路由，请改用 scripts/container.sh verify。",
+            file=sys.stderr,
+        )
+        return 2
     if _DEPS_IMPORT_ERROR is not None:
         print(
             f"缺少 Python 依赖: {_DEPS_IMPORT_ERROR}. "

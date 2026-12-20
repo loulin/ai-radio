@@ -45,7 +45,9 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
     final RadioPalette palette = context.radioPalette;
     final AppLocalizations l10n = AppLocalizations.of(context);
     final Locale currentLocale = ref.watch(
-      appLocaleControllerProvider.select((AppLocaleState state) => state.locale),
+      appLocaleControllerProvider.select(
+        (AppLocaleState state) => state.locale,
+      ),
     );
     final String languageName = appLanguageOptions
         .firstWhere(
@@ -142,9 +144,13 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
               ),
               Semantics(
                 button: true,
-                label: l10n.t(
-                  'Email support at {email}',
-                  <String, Object?>{'email': supportEmail},
+                label: l10n.t('Email support at {email}', <String, Object?>{
+                  'email': supportEmail,
+                }),
+                onTap: () => unawaited(
+                  ref
+                      .read(externalLinkLauncherProvider)
+                      .launch(launchSupportEmailUri(supportEmail)),
                 ),
                 child: ExcludeSemantics(
                   child: Material(
@@ -196,10 +202,9 @@ class _LaunchSettingsSheetState extends ConsumerState<LaunchSettingsSheet> {
               ),
               const SizedBox(height: 24),
               Text(
-                l10n.t(
-                  'Version {version} (1)',
-                  <String, Object?>{'version': launchAppVersion},
-                ),
+                l10n.t('Version {version} (1)', <String, Object?>{
+                  'version': launchAppVersion,
+                }),
                 key: LaunchKeys.settingsAppVersion,
                 style: RadioTypography.caption.copyWith(
                   color: palette.muted,
@@ -231,6 +236,7 @@ class _SettingsLinkRow extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
@@ -290,6 +296,7 @@ class _SettingsLanguageRow extends StatelessWidget {
       label: l10n.t('Language: {language}', <String, Object?>{
         'language': languageName,
       }),
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
@@ -306,11 +313,7 @@ class _SettingsLanguageRow extends StatelessWidget {
               ),
               child: Row(
                 children: <Widget>[
-                  Icon(
-                    Icons.translate_rounded,
-                    size: 18,
-                    color: palette.muted,
-                  ),
+                  Icon(Icons.translate_rounded, size: 18, color: palette.muted),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(

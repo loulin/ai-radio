@@ -54,7 +54,7 @@ class RadioAudioHandler extends BaseAudioHandler {
   AudioProcessingState? _lastProcessing;
   String? _lastError;
   final Map<String, Uri> _cachedFileArtUris = <String, Uri>{};
-  final Set<String> _loadingArtNames = <String>{};
+  final Map<String, Future<Uri?>> _artLoads = <String, Future<Uri?>>{};
 
   @override
   Future<void> play() async {
@@ -99,12 +99,20 @@ class RadioAudioHandler extends BaseAudioHandler {
 
   Uri? _resolveImmediateArtUri(String artName) => _cachedFileArtUris[artName];
 
-  Future<void> _ensureFileArtUri(String artName, String mediaKey) async {
-    if (kIsWeb ||
-        _cachedFileArtUris.containsKey(artName) ||
-        !_loadingArtNames.add(artName)) {
-      return;
-    }
+  Future<Uri?> _ensureFileArtUri(String artName) {
+    if (kIsWeb) return Future<Uri?>.value();
+    final Uri? cached = _cachedFileArtUris[artName];
+    if (cached != null) return Future<Uri?>.value(cached);
+    final Future<Uri?>? existing = _artLoads[artName];
+    if (existing != null) return existing;
+    final Future<Uri?> future = _loadFileArtUri(artName);
+    _artLoads[artName] = future;
+    return future.whenComplete(() {
+      if (identical(_artLoads[artName], future)) _artLoads.remove(artName);
+    });
+  }
+
+  Future<Uri?> _loadFileArtUri(String artName) async {
     try {
       final Directory directory = await _temporaryDirectoryProvider();
       final ByteData data = await _assetLoader('assets/images/$artName.jpg');
@@ -118,19 +126,32 @@ class RadioAudioHandler extends BaseAudioHandler {
       }
       final Uri uri = outFile.uri;
       _cachedFileArtUris[artName] = uri;
-      final MediaItem? current = mediaItem.value;
-      if (_lastMediaKey == mediaKey &&
-          current != null &&
-          current.artUri != uri) {
-        mediaItem.add(current.copyWith(artUri: uri));
-      }
+      return uri;
     } catch (error) {
       // Headless/unit test environments without bundled assets safely skip
       // file caching. Surface real packaging/path failures for device QA.
       debugPrint('Midnight FM artwork unavailable ($artName): $error');
-    } finally {
-      _loadingArtNames.remove(artName);
+      return null;
     }
+  }
+
+  void _loadArtworkForCurrentTrack(String artName) {
+    unawaited(
+      _ensureFileArtUri(artName).then((Uri? uri) {
+        if (uri == null) return;
+        final MediaItem? current = mediaItem.value;
+        final String? currentTrackId = current?.id;
+        if (current == null ||
+            currentTrackId == null ||
+            selectMediaArtName(currentTrackId) != artName ||
+            current.artUri == uri) {
+          return;
+        }
+        // Reconcile against whatever track is current when the shared load
+        // finishes, not only the track that first requested this artwork.
+        mediaItem.add(current.copyWith(artUri: uri));
+      }),
+    );
   }
 
   /// Pushes controller state to the system media surface. Called by
@@ -179,7 +200,7 @@ class RadioAudioHandler extends BaseAudioHandler {
           ),
         );
         if (artUri == null) {
-          unawaited(_ensureFileArtUri(artName, mediaKey));
+          _loadArtworkForCurrentTrack(artName);
         }
       }
     }

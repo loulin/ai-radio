@@ -1,0 +1,6 @@
+# The worker image needs only its Python package and requirements.
+**
+!media-worker
+!media-worker/app
+!media-worker/app/**
+!media-worker/requirements.txt

@@ -11,6 +11,7 @@ import {
 } from './api';
 import { shortReference } from './format';
 import { interpolateNodes, useI18n } from './i18n';
+import { isTopModalLayer, pushModalLayer, removeModalLayer, trapTabKey } from './modalLayer';
 
 export interface ReportTarget {
   trackId?: string;
@@ -46,17 +47,22 @@ export function ReportDialog({ apiOrigin, target, onClose, onApiError }: ReportD
   const previousFocus = useRef<Element | null>(null);
 
   useEffect(() => {
+    const layer = pushModalLayer();
     previousFocus.current = document.activeElement;
     dialogRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
+      if (!isTopModalLayer(layer)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         onClose();
+        return;
       }
+      if (event.key === 'Tab') trapTabKey(event, dialogRef.current);
     };
-    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('keydown', onKeyDown, true);
     return () => {
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
+      removeModalLayer(layer);
       if (previousFocus.current instanceof HTMLElement) previousFocus.current.focus();
     };
   }, [onClose]);

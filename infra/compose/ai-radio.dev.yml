@@ -1,20 +1,25 @@
 # AI Radio containerized development stack.
 #
 #   postgres      PostgreSQL 16 for the control plane
+#   media-worker  Python read-only CDN worker (legacy voice/generation disabled)
 #   service       NestJS control plane (:3300 in container, migrations + seed on boot)
 #   web           React/Vite dev server (:3320 in container)
 #
-# The Python media worker and ACE Music deliberately stay on the host: the service
-# reaches the media worker through host.docker.internal:3310 and the web proxy
-# forwards /stream and /ws/media to host.docker.internal:3310.
+# The worker mounts media-worker/data/cdn read-only. It never starts MOSS,
+# private rooms, the mixer, ACE, or the text model in this stack.
 #
 # The build context is this product repository root, which is its own pnpm
 # workspace (pnpm-workspace.yaml + pnpm-lock.yaml). Host ports are deliberately
 # off the defaults (3300/3310/3320/5432)
 # so the stack can coexist with host-run dev services and other Postgres
-# containers. Every port is overridable from the environment.
+# containers. If you override a host port, also override the matching PUBLIC_*
+# origin and ALLOWED_WEB_ORIGINS values below.
 #
-# Usage: ./scripts/container.sh up
+# Required external secrets (never commit values):
+#   AI_RADIO_INTERNAL_TOKEN       shared by service and media-worker
+#   AI_RADIO_GUEST_TOKEN_SECRET   HMAC secret for anonymous guest passes
+#
+# Usage: AI_RADIO_INTERNAL_TOKEN=... AI_RADIO_GUEST_TOKEN_SECRET=... ./scripts/container.sh up
 
 name: ai-radio-dev
 
@@ -39,6 +44,38 @@ services:
     networks:
       - ai-radio
 
+  media-worker:
+    image: ai-radio-media-worker:${AI_RADIO_IMAGE_TAG:-dev}
+    build:
+      context: ../..
+      dockerfile: infra/docker/media-worker.Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      ENVIRONMENT: production
+      LEGACY_RUNTIME_ENABLED: "false"
+      INTERNAL_TOKEN: ${AI_RADIO_INTERNAL_TOKEN:?set AI_RADIO_INTERNAL_TOKEN to a shared random secret}
+      MEDIA_CDN_DIR: /data/cdn
+      AUDIO_STORAGE_DIR: /tmp/ai-radio-audio
+    volumes:
+      - ../../media-worker/data/cdn:/data/cdn:ro
+    ports:
+      - "127.0.0.1:${AI_RADIO_MEDIA_WORKER_PORT:-13310}:3310"
+    healthcheck:
+      test:
+        - "CMD"
+        - "python"
+        - "-c"
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3310/media/v1/health', timeout=2).read()"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    networks:
+      - ai-radio
+
   service:
     image: ai-radio-service:${AI_RADIO_IMAGE_TAG:-dev}
     build:
@@ -53,24 +90,28 @@ services:
       POSTGRES_USER: ${AI_RADIO_POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${AI_RADIO_POSTGRES_PASSWORD:-ai-radio-local-dev}
       POSTGRES_DB: ${AI_RADIO_POSTGRES_DB:-ai_radio}
-      # Media worker / ACE Music run on the host, not in this compose project.
-      MEDIA_WORKER_HOST: ${AI_RADIO_MEDIA_WORKER_HOST:-host.docker.internal}
-      MEDIA_WORKER_PORT: ${AI_RADIO_MEDIA_WORKER_PORT:-3310}
-      INTERNAL_TOKEN: ${AI_RADIO_INTERNAL_TOKEN:-ai-radio-local-internal-token}
+      MEDIA_WORKER_HOST: media-worker
+      MEDIA_WORKER_PORT: 3310
+      INTERNAL_TOKEN: ${AI_RADIO_INTERNAL_TOKEN:?set AI_RADIO_INTERNAL_TOKEN to a shared random secret}
+      GUEST_TOKEN_SECRET: ${AI_RADIO_GUEST_TOKEN_SECRET:?set AI_RADIO_GUEST_TOKEN_SECRET to a random secret}
+      ALLOWED_WEB_ORIGINS: ${AI_RADIO_ALLOWED_WEB_ORIGINS:-http://127.0.0.1:13320}
+      AI_RADIO_LEGACY_ROOM_API_ENABLED: "false"
+      AI_RADIO_LEGACY_AUTODJ_ENABLED: "false"
       GLOBAL_MAX_TRACKS: ${AI_RADIO_GLOBAL_MAX_TRACKS:-1000}
       GLOBAL_MAX_STORAGE_BYTES: ${AI_RADIO_GLOBAL_MAX_STORAGE_BYTES:-8589934592}
-      AUTOFILL_ENABLED: ${AI_RADIO_AUTOFILL_ENABLED:-true}
+      # The launch path is library-only. Disable the legacy director's implicit
+      # generation loop in this deployment as well.
+      AUTOFILL_ENABLED: "false"
       AUTOFILL_INTERVAL_MS: ${AI_RADIO_AUTOFILL_INTERVAL_MS:-15000}
       AUTOFILL_TARGET_DURATION_SEC: ${AI_RADIO_AUTOFILL_TARGET_DURATION_SEC:-210}
       AI_RADIO_RUN_MIGRATIONS: ${AI_RADIO_RUN_MIGRATIONS:-1}
       AI_RADIO_RUN_SEED: ${AI_RADIO_RUN_SEED:-1}
-    extra_hosts:
-      # Linux needs an explicit gateway entry; Docker Desktop provides it natively.
-      - "host.docker.internal:host-gateway"
     ports:
       - "127.0.0.1:${AI_RADIO_SERVICE_PORT:-13300}:3300"
     depends_on:
       postgres:
+        condition: service_healthy
+      media-worker:
         condition: service_healthy
     healthcheck:
       test:
@@ -92,13 +133,15 @@ services:
       dockerfile: infra/docker/web.Dockerfile
     restart: unless-stopped
     environment:
-      # The Vite config reads these at startup and proxies accordingly.
+      # Browser-facing bootstrap origins are the host-published ports. Internal
+      # Vite proxy targets use the compose service names.
+      AI_RADIO_PUBLIC_API_ORIGIN: ${AI_RADIO_PUBLIC_API_ORIGIN:-http://127.0.0.1:13300}
+      AI_RADIO_PUBLIC_CDN_ORIGIN: ${AI_RADIO_PUBLIC_CDN_ORIGIN:-http://127.0.0.1:13300}
+      AI_RADIO_PUBLIC_WEB_ORIGIN: ${AI_RADIO_PUBLIC_WEB_ORIGIN:-http://127.0.0.1:13320}
       VITE_CONTROL_HOST: service
       VITE_CONTROL_PORT: 3300
-      VITE_MEDIA_HOST: ${AI_RADIO_MEDIA_WORKER_HOST:-host.docker.internal}
-      VITE_MEDIA_PORT: ${AI_RADIO_MEDIA_WORKER_PORT:-3310}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      VITE_MEDIA_HOST: media-worker
+      VITE_MEDIA_PORT: 3310
     ports:
       - "127.0.0.1:${AI_RADIO_WEB_PORT:-13320}:3320"
     depends_on:

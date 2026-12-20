@@ -78,7 +78,8 @@ export class GuestAuthService {
       cookie: req.header('cookie') ?? undefined,
     });
     if (!extracted.token) return { tokenId: null };
-    return { tokenId: this.verify(extracted.token, nowMs) };
+    const verdict = verifyGuestToken(extracted.token, getGuestTokenSecret(), nowMs);
+    return { tokenId: verdict.valid ? verdict.payload.sub : null };
   }
 
   async issueSession(
@@ -112,7 +113,6 @@ export class GuestAuthService {
     const created = createGuestToken({ secret: getGuestTokenSecret(), nowMs });
     const secure = isSecureRequest({
       encrypted: req.secure,
-      forwardedProto: req.header('x-forwarded-proto') ?? undefined,
     });
     const setCookie = buildSessionCookie(created.token, { secure });
     const clientKind = (req.header('x-radio-client') ?? '').trim().toLowerCase();

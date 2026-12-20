@@ -12,6 +12,8 @@ describe('share URL helpers', () => {
 
   it('reads the ?track= parameter and validates UUIDs', () => {
     expect(parseShareTrackParam(`?track=${ID}`)).toBe(ID);
+    expect(parseShareTrackParam(`?track=${ID.toUpperCase()}`)).toBe(ID);
+    expect(buildTrackShareUrl('https://radio.lodejs.org', ID.toUpperCase())).toBe(`https://radio.lodejs.org/?track=${ID}`);
     expect(parseShareTrackParam('?track=%20')).toBeNull();
     expect(parseShareTrackParam('?debug=1')).toBeNull();
     expect(isTrackUuid(ID)).toBe(true);

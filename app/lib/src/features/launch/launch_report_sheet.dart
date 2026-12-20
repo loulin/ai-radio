@@ -127,9 +127,7 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
       if (!mounted) return;
       setState(() {
         _submitting = false;
-        _error = l10n.t(
-          "We couldn't send your report. Please try again.",
-        );
+        _error = l10n.t("We couldn't send your report. Please try again.");
       });
     }
   }
@@ -220,10 +218,9 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
       children: <Widget>[
         const SizedBox(height: 6),
         Text(
-          l10n.t(
-            'Reporting: {subject}',
-            <String, Object?>{'subject': widget.subjectLabel},
-          ),
+          l10n.t('Reporting: {subject}', <String, Object?>{
+            'subject': widget.subjectLabel,
+          }),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: RadioTypography.bodySmall.copyWith(color: palette.muted),
@@ -333,15 +330,12 @@ class _LaunchReportSheetState extends ConsumerState<LaunchReportSheet> {
         if (_reportId != null) ...<Widget>[
           const SizedBox(height: 14),
           Text(
-            l10n.t(
-              'Ref. {reference}',
-              <String, Object?>{
-                'reference': _reportId!.substring(
-                  0,
-                  _reportId!.length.clamp(0, 8),
-                ),
-              },
-            ),
+            l10n.t('Ref. {reference}', <String, Object?>{
+              'reference': _reportId!.substring(
+                0,
+                _reportId!.length.clamp(0, 8),
+              ),
+            }),
             style: RadioTypography.mono.copyWith(
               color: palette.muted,
               fontSize: 11,
@@ -380,6 +374,7 @@ class _ReasonRow extends StatelessWidget {
       selected: selected,
       enabled: onTap != null,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,

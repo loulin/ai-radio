@@ -28,7 +28,7 @@ void main() {
         expect(flags.effectiveTtlSec, 60);
         expect(flags.radioPlayback.enabled, isTrue);
         expect(flags.textSongRequest.enabled, isTrue);
-        expect(flags.textSongRequest.maxPerTokenPerDay, 5);
+        expect(flags.textSongRequest.mode, 'library_match');
         expect(flags.liveSongGeneration.enabled, isFalse);
         expect(flags.voiceCallIn.enabled, isFalse);
         expect(flags.privateRoom.enabled, isFalse);
@@ -56,7 +56,27 @@ void main() {
       expect(flags.ttlSec, 120);
       expect(flags.liveSongGenerationAvailable, isTrue);
       expect(flags.modelProvider, 'ace_music_v1_flash');
+      expect(
+        (flags.toJson()['flags'] as Map<String, dynamic>)['text_song_request'],
+        <String, dynamic>{'enabled': true, 'mode': 'library_match'},
+      );
       expect(LaunchFlags.parse(flags.toJson()).toJson(), flags.toJson());
+    });
+
+    test('parses text_song_request when removed quota field is absent', () {
+      final Map<String, dynamic> json = configJson();
+      final Map<String, dynamic> flags =
+          (json['flags'] as Map<String, dynamic>)['text_song_request']
+              as Map<String, dynamic>;
+      expect(flags.containsKey('max_per_token_per_day'), isFalse);
+
+      final LaunchFlags parsed = LaunchFlags.parse(json);
+      expect(parsed.textSongRequest.enabled, isTrue);
+      expect(parsed.textSongRequest.mode, 'library_match');
+      expect(
+        (parsed.toJson()['flags'] as Map<String, dynamic>)['text_song_request'],
+        <String, dynamic>{'enabled': true, 'mode': 'library_match'},
+      );
     });
 
     test(

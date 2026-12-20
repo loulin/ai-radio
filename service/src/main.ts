@@ -1,10 +1,10 @@
 import 'reflect-metadata';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import type { Server as HttpServer } from 'node:http';
 import { AppModule } from './app.module';
+import { assertRuntimeSecrets } from './common/runtime-secrets';
 import { ProblemDetailsFilter } from './common/problem-details.filter';
-import { RoomRealtimeGateway } from './modules/realtime/room-realtime.gateway';
+import { parseTrustProxySetting } from './common/trust-proxy';
 
 const DEFAULT_ALLOWED_WEB_ORIGINS = [
   'http://127.0.0.1:3320',
@@ -21,6 +21,8 @@ function resolveAllowedWebOrigins(): Set<string> {
 }
 
 async function bootstrap(): Promise<void> {
+  assertRuntimeSecrets();
+  const trustProxy = parseTrustProxySetting();
   const allowedOrigins = resolveAllowedWebOrigins();
   const app = await NestFactory.create(AppModule, {
     cors: {
@@ -57,6 +59,7 @@ async function bootstrap(): Promise<void> {
     }
     next();
   });
+  app.getHttpAdapter().getInstance().set('trust proxy', trustProxy);
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -68,10 +71,9 @@ async function bootstrap(): Promise<void> {
 
   const port = Number(process.env.PORT ?? 3300);
   await app.listen(port, '0.0.0.0');
-
-  const httpServer = app.getHttpServer() as HttpServer;
-  const realtime = app.get(RoomRealtimeGateway);
-  realtime.attach(httpServer);
 }
 
-void bootstrap();
+bootstrap().catch((err: unknown) => {
+  console.error('AI Radio service failed to start:', err instanceof Error ? err.message : String(err));
+  process.exitCode = 1;
+});

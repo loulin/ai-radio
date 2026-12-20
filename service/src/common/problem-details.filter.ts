@@ -4,6 +4,7 @@ import {
   ExceptionFilter,
   HttpException,
   HttpStatus,
+  Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -18,6 +19,8 @@ export interface ProblemDetails {
 
 @Catch()
 export class ProblemDetailsFilter implements ExceptionFilter {
+  private readonly logger = new Logger(ProblemDetailsFilter.name);
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -64,8 +67,13 @@ export class ProblemDetailsFilter implements ExceptionFilter {
         code = 'INVALID_IDENTIFIER';
         detail = 'Invalid identifier syntax';
       } else {
-        detail = exception.message;
+        this.logger.error(
+          `Unhandled ${exception.name}: ${exception.message}`,
+          exception.stack,
+        );
       }
+    } else {
+      this.logger.error(`Unhandled non-Error exception: ${String(exception)}`);
     }
 
     const problem: ProblemDetails = {

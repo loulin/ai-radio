@@ -19,10 +19,15 @@ def _is_loopback_host(host: str) -> bool:
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
+    # The lean-launch media worker is a read-only CDN file server. Voice,
+    # private rooms, mixers, ACE generation and text-copy models are legacy
+    # runtimes that must be enabled explicitly outside production development.
+    legacy_runtime_enabled: bool = False
+    environment: str = "development"
     media_port: int = 3310
     control_plane_host: str = "127.0.0.1"
     control_plane_port: int = 3300
-    internal_token: str = "ai-radio-local-internal-token"
+    internal_token: str = ""
 
     moss_api_key: str = ""
     moss_ws_host: str = "api.mosi.cn"
@@ -53,7 +58,8 @@ class Settings(BaseSettings):
     worker_id: str = "ace-worker-local-1"
     default_room_slug: str = "main"
 
-    # Experimental Private Room (1v1 on-demand Live & independent soundstage)
+    # Experimental Private Room (1v1 on-demand Live & independent soundstage).
+    # Effective only when LEGACY_RUNTIME_ENABLED=true.
     private_room_enabled: bool = True
     max_private_rooms: int = 5
     max_concurrent_live_sessions: int = 2
@@ -74,6 +80,29 @@ class Settings(BaseSettings):
     text_model_lyrics_mode: str = "off"
     text_model_lyrics_probability: float = 0.35
     title_hard_width: int = 40
+
+    @model_validator(mode="after")
+    def _validate_runtime_environment(self) -> "Settings":
+        environment = self.environment.strip().lower()
+        if environment in {"production", "prod"}:
+            token = self.internal_token.strip()
+            if not token:
+                raise ValueError("INTERNAL_TOKEN is required when ENVIRONMENT=production")
+            if len(token) < 32 or token in {
+                "ai-radio-local-internal-token",
+                "change-me-local-internal-token",
+            }:
+                raise ValueError(
+                    "INTERNAL_TOKEN must be a non-default secret of at least 32 characters "
+                    "when ENVIRONMENT=production"
+                )
+        elif not self.internal_token.strip():
+            # Local development and the existing unit suite import Settings
+            # without a .env. Production never receives this fallback.
+            self.internal_token = "ai-radio-local-internal-token"
+        if self.legacy_runtime_enabled and environment in {"production", "prod"}:
+            raise ValueError("LEGACY_RUNTIME_ENABLED cannot be enabled in production")
+        return self
 
     def validate_text_model_transport(self) -> None:
         if not self.text_model_enabled:

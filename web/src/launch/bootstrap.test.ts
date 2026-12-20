@@ -3,6 +3,7 @@ import {
   BOOTSTRAP_STORAGE_KEY,
   BUILTIN_BOOTSTRAP,
   compareVersions,
+  deriveBuiltinBootstrap,
   legalHref,
   loadBootstrap,
   parseBootstrap,
@@ -26,7 +27,15 @@ function memoryStorage(): StorageLike & { dump(): Map<string, string> } {
 
 describe('parseBootstrap', () => {
   it('accepts the production bootstrap and normalizes origins', () => {
-    const parsed = parseBootstrap({ ...BUILTIN_BOOTSTRAP, api_origin: 'https://radio-api.lodejs.org/' });
+    const production = {
+      ...BUILTIN_BOOTSTRAP,
+      api_origin: 'https://radio-api.lodejs.org/',
+      cdn_origin: 'https://radio-cdn.lodejs.org',
+      web_origin: 'https://radio.lodejs.org',
+      fallback_playlist_url: 'https://radio-cdn.lodejs.org/manifests/fallback.json',
+      legal: { privacy_url: 'https://radio.lodejs.org/privacy', terms_url: 'https://radio.lodejs.org/terms', support_email: 'radio-support@lodejs.org' },
+    };
+    const parsed = parseBootstrap(production);
     expect(parsed).not.toBeNull();
     expect(parsed?.api_origin).toBe('https://radio-api.lodejs.org');
     expect(parsed?.legal.support_email).toBe('radio-support@lodejs.org');
@@ -51,7 +60,23 @@ describe('parseBootstrap', () => {
     expect(parseBootstrap({ ...BUILTIN_BOOTSTRAP, fallback_playlist_url: '/manifests/fallback.json' })).toBeNull();
     expect(parseBootstrap({ ...BUILTIN_BOOTSTRAP, legal: { ...BUILTIN_BOOTSTRAP.legal, support_email: 'nope' } })).toBeNull();
     expect(parseBootstrap({ ...BUILTIN_BOOTSTRAP, min_supported_version: 'v1' })).toBeNull();
+    expect(parseBootstrap({ ...BUILTIN_BOOTSTRAP, fallback_playlist_url: 'http://cdn.example.com/manifests/fallback.json' })).toBeNull();
+    expect(parseBootstrap({ ...BUILTIN_BOOTSTRAP, legal: { ...BUILTIN_BOOTSTRAP.legal, privacy_url: 'http://radio.lodejs.org/privacy' } })).toBeNull();
     expect(parseBootstrap(null)).toBeNull();
+  });
+});
+
+describe('builtin bootstrap origin derivation', () => {
+  it('derives local API/CDN for loopback and same-origin for other deployments', () => {
+    const local = deriveBuiltinBootstrap('http://127.0.0.1:3320');
+    expect(local.api_origin).toBe('http://127.0.0.1:3300');
+    expect(local.cdn_origin).toBe('http://127.0.0.1:3300');
+    expect(local.web_origin).toBe('http://127.0.0.1:3320');
+    expect(local.fallback_playlist_url).toBe('http://127.0.0.1:3300/manifests/fallback.json');
+    const other = deriveBuiltinBootstrap('https://radio.example.org');
+    expect(other.api_origin).toBe('https://radio.example.org');
+    expect(other.legal.privacy_url).toBe('https://radio.example.org/privacy');
+    expect(parseBootstrap(other)).not.toBeNull();
   });
 });
 
@@ -65,7 +90,7 @@ describe('loadBootstrap', () => {
     }) as typeof fetch;
     const snapshot = await loadBootstrap({ fetchImpl, storage, timeoutMs: 200 });
     expect(snapshot.source).toBe('network');
-    expect(snapshot.config.api_origin).toBe('https://radio-api.lodejs.org');
+    expect(snapshot.config.api_origin).toBe(BUILTIN_BOOTSTRAP.api_origin);
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe('/bootstrap.json');
     expect(calls[0].init?.cache).toBe('no-store');
@@ -86,9 +111,14 @@ describe('loadBootstrap', () => {
     const storage = memoryStorage();
     storage.setItem(BOOTSTRAP_STORAGE_KEY, JSON.stringify({ schema_version: 1 }));
     const fetchImpl = (async () => jsonResponse(BUILTIN_BOOTSTRAP, 500)) as typeof fetch;
-    const snapshot = await loadBootstrap({ fetchImpl, storage, timeoutMs: 200 });
+    const snapshot = await loadBootstrap({
+      fetchImpl,
+      storage,
+      timeoutMs: 200,
+      builtin: deriveBuiltinBootstrap('https://radio.example.org'),
+    });
     expect(snapshot.source).toBe('builtin');
-    expect(snapshot.config.api_origin).toBe('https://radio-api.lodejs.org');
+    expect(snapshot.config.api_origin).toBe('https://radio.example.org');
   });
 
   it('times out a hanging fetch even when it ignores AbortSignal', async () => {

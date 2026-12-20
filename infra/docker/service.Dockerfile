@@ -45,7 +45,10 @@ FROM node:24-bookworm-slim AS runtime
 WORKDIR /workspace
 
 ENV NODE_ENV=production \
-    PORT=3300
+    PORT=3300 \
+    AUTOFILL_ENABLED=false \
+    AI_RADIO_LEGACY_ROOM_API_ENABLED=false \
+    AI_RADIO_LEGACY_AUTODJ_ENABLED=false
 
 RUN npm install --global pnpm@10.33.0 \
   && pnpm --version

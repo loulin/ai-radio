@@ -1,10 +1,16 @@
 import 'dart:async';
 
+import 'package:ai_radio/src/core/launch/launch_api.dart';
+import 'package:ai_radio/src/core/launch/launch_bootstrap.dart';
+import 'package:ai_radio/src/core/launch/timeline_controller.dart';
 import 'package:ai_radio/src/core/launch/just_audio_timeline_port.dart';
 import 'package:ai_radio/src/core/launch/timeline_port.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
+
+import 'support/launch_fixtures.dart';
 
 class _FakePlayer implements JustAudioPlayerDriver {
   _FakePlayer(this.log);
@@ -18,12 +24,19 @@ class _FakePlayer implements JustAudioPlayerDriver {
       StreamController<Duration?>.broadcast(sync: true);
   final StreamController<PlayerException> errorController =
       StreamController<PlayerException>.broadcast(sync: true);
+  final StreamController<int?> indexController =
+      StreamController<int?>.broadcast(sync: true);
 
   final List<double> volumes = <double>[];
   final List<String> urls = <String>[];
+  final List<List<String>> setUrlsCalls = <List<String>>[];
+  final List<({int fromIndex, List<String> urls})> replaceUpcomingCalls =
+      <({int fromIndex, List<String> urls})>[];
   final List<Duration> seeks = <Duration>[];
   final List<Completer<void>> playbackCompletions = <Completer<void>>[];
 
+  List<String> activeQueue = <String>[];
+  int? _currentIndex;
   bool lastPlaying = false;
   ProcessingState lastProcessingState = ProcessingState.idle;
   bool emitPausedOnPause = false;
@@ -32,6 +45,10 @@ class _FakePlayer implements JustAudioPlayerDriver {
   Object? stopError;
   Object? disposeError;
   Object? setUrlError;
+  Object? replaceUpcomingError;
+  bool replaceUpcomingResult = true;
+  Completer<void>? pendingSeekNext;
+  Completer<void>? pendingStopOnce;
 
   @override
   Stream<PlayerState> get playerStateStream => stateController.stream;
@@ -45,10 +62,21 @@ class _FakePlayer implements JustAudioPlayerDriver {
   @override
   Stream<PlayerException> get errorStream => errorController.stream;
 
+  @override
+  Stream<int?> get currentIndexStream => indexController.stream;
+
+  @override
+  int? get currentIndex => _currentIndex;
+
   void emitState(PlayerState state) {
     lastPlaying = state.playing;
     lastProcessingState = state.processingState;
     stateController.add(state);
+  }
+
+  void emitIndex(int? index) {
+    _currentIndex = index;
+    indexController.add(index);
   }
 
   @override
@@ -61,6 +89,8 @@ class _FakePlayer implements JustAudioPlayerDriver {
   Future<void> setUrl(String url) async {
     log.add('player.setUrl($url)');
     urls.add(url);
+    activeQueue = <String>[url];
+    _currentIndex = 0;
     final Object? error = setUrlError;
     if (error != null) {
       if (reportErrorStreamOnSetUrlError && error is PlayerException) {
@@ -68,6 +98,46 @@ class _FakePlayer implements JustAudioPlayerDriver {
       }
       throw error;
     }
+  }
+
+  @override
+  Future<void> setUrls(
+    List<String> queueUrls, {
+    int initialIndex = 0,
+    Duration? initialPosition,
+  }) async {
+    log.add(
+      'player.setUrls(${queueUrls.join(',')}, pos=${initialPosition?.inMilliseconds})',
+    );
+    setUrlsCalls.add(List<String>.from(queueUrls));
+    urls.addAll(queueUrls);
+    activeQueue = List<String>.from(queueUrls);
+    _currentIndex = initialIndex;
+    final Object? error = setUrlError;
+    if (error != null) {
+      if (reportErrorStreamOnSetUrlError && error is PlayerException) {
+        errorController.add(error);
+      }
+      throw error;
+    }
+  }
+
+  @override
+  Future<bool> replaceUpcomingUrls(
+    int fromIndex,
+    List<String> queueUrls,
+  ) async {
+    log.add('player.replaceUpcomingUrls($fromIndex, ${queueUrls.join(',')})');
+    replaceUpcomingCalls.add((
+      fromIndex: fromIndex,
+      urls: List<String>.from(queueUrls),
+    ));
+    final Object? error = replaceUpcomingError;
+    if (error != null) throw error;
+    if (!replaceUpcomingResult) return false;
+    final int safeStart = fromIndex.clamp(0, activeQueue.length);
+    activeQueue = <String>[...activeQueue.take(safeStart), ...queueUrls];
+    return true;
   }
 
   @override
@@ -89,8 +159,23 @@ class _FakePlayer implements JustAudioPlayerDriver {
   }
 
   @override
+  Future<void> seekToNext() async {
+    final Completer<void>? pending = pendingSeekNext;
+    pendingSeekNext = null;
+    if (pending != null) await pending.future;
+    final int? index = _currentIndex;
+    if (index == null || index + 1 >= activeQueue.length) return;
+    log.add('player.seekToNext');
+    _currentIndex = index + 1;
+    indexController.add(_currentIndex);
+  }
+
+  @override
   Future<void> stop() async {
     log.add('player.stop');
+    final Completer<void>? pending = pendingStopOnce;
+    pendingStopOnce = null;
+    if (pending != null) await pending.future;
     final Object? error = stopError;
     if (error != null) throw error;
     if (lastPlaying) {
@@ -116,6 +201,7 @@ class _FakePlayer implements JustAudioPlayerDriver {
     await positionController.close();
     await durationController.close();
     await errorController.close();
+    await indexController.close();
   }
 }
 
@@ -178,18 +264,21 @@ class _Harness {
     _eventSub = port.eventStream.listen(events.add);
     _positionSub = port.positionStream.listen(positions.add);
     _durationSub = port.durationStream.listen(durations.add);
+    _indexSub = port.currentIndexStream.listen(indices.add);
   }
 
   final List<String> log = <String>[];
   final List<TimelineAudioEvent> events = <TimelineAudioEvent>[];
   final List<Duration> positions = <Duration>[];
   final List<Duration> durations = <Duration>[];
+  final List<int?> indices = <int?>[];
   late final _FakePlayer player;
   late final _FakeSession session;
   late final JustAudioTimelinePort port;
   late final StreamSubscription<TimelineAudioEvent> _eventSub;
   late final StreamSubscription<Duration> _positionSub;
   late final StreamSubscription<Duration> _durationSub;
+  late final StreamSubscription<int?> _indexSub;
 
   List<TimelineAudioEventType> get eventTypes => _eventTypes(events);
 
@@ -197,6 +286,7 @@ class _Harness {
     await _eventSub.cancel();
     await _positionSub.cancel();
     await _durationSub.cancel();
+    await _indexSub.cancel();
     await port.dispose();
     await player.close();
     await session.close();
@@ -816,6 +906,35 @@ void main() {
     );
 
     test(
+      'native queue index change re-arms the error latch for the next source',
+      () async {
+        final _Harness h = _newHarness();
+        await h.port.loadQueue(const <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+        await h.port.play();
+        h.player.emitState(PlayerState(true, ProcessingState.ready));
+        await _settle();
+        h.events.clear();
+        h.player.errorController.add(PlayerException(1, 'first item', null));
+        await _settle();
+        expect(h.eventTypes, <TimelineAudioEventType>[
+          TimelineAudioEventType.error,
+        ]);
+
+        h.player.emitIndex(1);
+        await _settle();
+        h.player.errorController.add(PlayerException(2, 'second item', null));
+        await _settle();
+        expect(
+          h.eventTypes.where((TimelineAudioEventType e) => e == TimelineAudioEventType.error),
+          hasLength(2),
+        );
+      },
+    );
+
+    test(
       'playback future errors emit error without throwing from play',
       () async {
         final _Harness h = _newHarness();
@@ -924,6 +1043,493 @@ void main() {
           'session.setActive(false)',
           'player.dispose',
         ]);
+      },
+    );
+
+    test(
+      'a newer load cancels a delayed old load before it reaches the player',
+      () async {
+        final _Harness h = _newHarness();
+        final Completer<void> gate = Completer<void>();
+        h.player.pendingStopOnce = gate;
+
+        final Future<void> oldLoad = h.port.load('https://cdn.example/old.m4a');
+        await _settle();
+        expect(h.player.urls, isEmpty, reason: 'old load is parked in stop');
+
+        await h.port.load('https://cdn.example/new.m4a');
+        expect(h.player.urls, <String>['https://cdn.example/new.m4a']);
+
+        gate.complete();
+        await expectLater(oldLoad, throwsA(isA<TimelineAudioCancelled>()));
+        await _settle();
+        expect(h.player.urls, <String>['https://cdn.example/new.m4a']);
+        expect(
+          h.log.where((String entry) => entry.startsWith('player.setUrl')),
+          <String>['player.setUrl(https://cdn.example/new.m4a)'],
+        );
+        expect(
+          h.log.where((String entry) => entry.startsWith('player.setVolume')),
+          hasLength(1),
+        );
+      },
+    );
+
+    test(
+      'pause and a new source cancel a play waiting on session activation',
+      () async {
+        final _Harness h = _newHarness();
+        await h.port.load('https://cdn.example/a.m4a');
+        final Completer<bool> activation = Completer<bool>();
+        h.session.pendingActivation = activation;
+        final Future<void> delayedPlay = h.port.play();
+        await _settle();
+        expect(h.log.where((String entry) => entry == 'player.play'), isEmpty);
+
+        // Pause and resume/load a new source while the old activation is pending.
+        h.session.pendingActivation = null;
+        await h.port.pause();
+        await h.port.load('https://cdn.example/b.m4a');
+        await h.port.play();
+        await _settle();
+        expect(h.player.playbackCompletions, hasLength(1));
+
+        activation.complete(true);
+        await expectLater(delayedPlay, throwsA(isA<TimelineAudioCancelled>()));
+        await _settle();
+        expect(h.player.urls, <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+        expect(h.player.playbackCompletions, hasLength(1));
+        expect(
+          h.log.where((String entry) => entry == 'player.play'),
+          hasLength(1),
+        );
+      },
+    );
+  });
+
+  test(
+    'external interruption during load latches paused and allows fresh Play',
+    () async {
+      final _Harness h = _newHarness();
+      final Completer<void> stopGate = Completer<void>();
+      h.player.pendingStopOnce = stopGate;
+      int nowCalls = 0;
+      final ProviderContainer container = ProviderContainer(
+        overrides: [
+          launchEnvironmentProvider.overrideWithValue(
+            LaunchEnvironment.fromEnvironment(
+              environment: const <String, String>{},
+              isRelease: false,
+            ),
+          ),
+          bootstrapFetcherProvider.overrideWithValue(
+            FakeBootstrapFetcher((Uri _) async => bootstrapJson()),
+          ),
+          launchTransportProvider.overrideWithValue(
+            FakeLaunchTransport((LaunchHttpRequest _) async {
+              nowCalls++;
+              return jsonResponse(
+                200,
+                nowJson(
+                  serverTimeMs: 1000000,
+                  offsetSec: 50,
+                  startedAtMs: 1000000 - 50000,
+                ),
+              );
+            }),
+          ),
+          timelineAudioPortProvider.overrideWithValue(h.port),
+        ],
+      );
+      addTearDown(h.dispose);
+      addTearDown(container.dispose);
+      final TimelineController controller = container.read(
+        timelineControllerProvider.notifier,
+      );
+      TimelineState state() => container.read(timelineControllerProvider);
+
+      final Future<void> starting = controller.start();
+      await _settle();
+      expect(h.player.log, contains('player.stop'));
+      expect(h.player.urls, isEmpty);
+
+      // A real audio-session interruption while the load is parked in stop.
+      h.session.interruptionController.add(
+        AudioInterruptionEvent(true, AudioInterruptionType.pause),
+      );
+      await _settle();
+      stopGate.complete();
+      await starting;
+      await _settle();
+
+      expect(state().phase, TimelinePhase.paused);
+      expect(state().isPlaying, isFalse);
+      expect(state().hasTrack, isTrue);
+      expect(h.player.urls, isEmpty, reason: 'cancelled load never setUrl');
+      expect(h.player.playbackCompletions, isEmpty);
+
+      final int nowAtPause = nowCalls;
+      await controller.onAppResumed();
+      await _settle();
+      expect(state().phase, TimelinePhase.paused);
+      expect(nowCalls, nowAtPause, reason: 'no automatic live rejoin');
+
+      // Only an explicit Play gesture fetches fresh now and reloads.
+      await controller.resume();
+      await _settle();
+      expect(state().phase, TimelinePhase.playing);
+      expect(state().isPlaying, isTrue);
+      expect(nowCalls, nowAtPause + 1);
+      expect(h.player.urls, hasLength(1));
+      expect(h.player.playbackCompletions, hasLength(1));
+    },
+  );
+
+  group('replaceUpcomingInPlaylist transactions', () {
+    test('rolls back appended items when the index advances during add', () async {
+      final List<String> items = <String>['A', 'B', 'C'];
+      int current = 0;
+      final bool applied = await replaceUpcomingInPlaylist<String>(
+        readItems: () => items,
+        readCurrentIndex: () => current,
+        addItems: (List<String> added) async {
+          items.addAll(added);
+          current = 1;
+        },
+        removeItemAt: (int index) async => items.removeAt(index),
+        removeRange: (int start, int end) async => items.removeRange(start, end),
+        insertItemAt: (int index, String item) async => items.insert(index, item),
+        fromIndex: 1,
+        added: const <String>['D', 'E'],
+      );
+
+      expect(applied, isFalse);
+      expect(items, <String>['A', 'B', 'C']);
+      expect(current, 1);
+    });
+
+    test('restores the old tail when the index advances during remove', () async {
+      final List<String> items = <String>['A', 'B', 'C'];
+      int current = 0;
+      final bool applied = await replaceUpcomingInPlaylist<String>(
+        readItems: () => items,
+        readCurrentIndex: () => current,
+        addItems: (List<String> added) async => items.addAll(added),
+        removeItemAt: (int index) async {
+          items.removeAt(index);
+          if (index == 2) current = 1;
+        },
+        removeRange: (int start, int end) async => items.removeRange(start, end),
+        insertItemAt: (int index, String item) async => items.insert(index, item),
+        fromIndex: 1,
+        added: const <String>['D', 'E'],
+      );
+
+      expect(applied, isFalse);
+      expect(items, <String>['A', 'B', 'C']);
+      expect(current, 1);
+    });
+
+    test('restores the old tail and rethrows when a remove fails', () async {
+      final List<String> items = <String>['A', 'B', 'C'];
+      int current = 0;
+      bool shouldFail = true;
+      final Future<bool> operation = replaceUpcomingInPlaylist<String>(
+        readItems: () => items,
+        readCurrentIndex: () => current,
+        addItems: (List<String> added) async => items.addAll(added),
+        removeItemAt: (int index) async {
+          if (index == 1 && shouldFail) throw StateError('remove failed');
+          items.removeAt(index);
+        },
+        removeRange: (int start, int end) async => items.removeRange(start, end),
+        insertItemAt: (int index, String item) async => items.insert(index, item),
+        fromIndex: 1,
+        added: const <String>['D', 'E'],
+      );
+
+      await expectLater(operation, throwsA(isA<StateError>()));
+      shouldFail = false;
+      expect(items, <String>['A', 'B', 'C']);
+    });
+
+    test('appends and removes the old tail only after all checks pass', () async {
+      final List<String> items = <String>['A', 'B', 'C'];
+      int current = 0;
+      final bool applied = await replaceUpcomingInPlaylist<String>(
+        readItems: () => items,
+        readCurrentIndex: () => current,
+        addItems: (List<String> added) async => items.addAll(added),
+        removeItemAt: (int index) async => items.removeAt(index),
+        removeRange: (int start, int end) async => items.removeRange(start, end),
+        insertItemAt: (int index, String item) async => items.insert(index, item),
+        fromIndex: 1,
+        added: const <String>['D', 'E'],
+      );
+
+      expect(applied, isTrue);
+      expect(items, <String>['A', 'D', 'E']);
+    });
+
+    test('restores from the original snapshot when remove mutates then throws', () async {
+      final List<String> items = <String>['A', 'B', 'C'];
+      int current = 0;
+      final Future<bool> operation = replaceUpcomingInPlaylist<String>(
+        readItems: () => items,
+        readCurrentIndex: () => current,
+        addItems: (List<String> added) async => items.addAll(added),
+        removeItemAt: (int index) async {
+          items.removeAt(index);
+          if (index == 1) throw StateError('platform remove failed');
+        },
+        removeRange: (int start, int end) async => items.removeRange(start, end),
+        insertItemAt: (int index, String item) async => items.insert(index, item),
+        fromIndex: 1,
+        added: const <String>['D', 'E'],
+      );
+
+      await expectLater(operation, throwsA(isA<StateError>()));
+      expect(items, <String>['A', 'B', 'C']);
+    });
+
+    test('treats a native advance during the final removal as applied', () async {
+      final List<String> items = <String>['A', 'B', 'C'];
+      int current = 0;
+      final bool applied = await replaceUpcomingInPlaylist<String>(
+        readItems: () => items,
+        readCurrentIndex: () => current,
+        addItems: (List<String> added) async => items.addAll(added),
+        removeItemAt: (int index) async {
+          items.removeAt(index);
+          if (index == 1) current = 1; // native advances to the added tail item
+        },
+        removeRange: (int start, int end) async => items.removeRange(start, end),
+        insertItemAt: (int index, String item) async => items.insert(index, item),
+        fromIndex: 1,
+        added: const <String>['D', 'E'],
+      );
+
+      expect(applied, isTrue);
+      expect(items, <String>['A', 'D', 'E']);
+      expect(current, 1);
+    });
+  });
+
+  group('JustAudioTimelinePort native queue', () {
+    test('fresh port refuses queue mutations before a queue has loaded', () async {
+      final _Harness h = _newHarness();
+      final bool applied = await h.port.replaceUpcoming(
+        const <String>['https://cdn.example/a.m4a'],
+        expectedCurrentIndex: 0,
+      );
+      await h.port.advanceToNextQueueItem();
+
+      expect(applied, isFalse);
+      expect(
+        h.log.where((String entry) =>
+            entry.startsWith('player.replaceUpcomingUrls') ||
+            entry == 'player.seekToNext'),
+        isEmpty,
+      );
+    });
+
+    test(
+      'loadQueue passes all URLs and initialPosition, and replaceUpcoming swaps tail without stop',
+      () async {
+        final _Harness h = _newHarness();
+        await h.port.loadQueue(
+          const <String>[
+            'https://cdn.example/a.m4a',
+            'https://cdn.example/b.m4a',
+          ],
+          volume: 0.7,
+          initialPosition: const Duration(seconds: 42),
+        );
+        expect(h.player.setUrlsCalls, <List<String>>[
+          <String>['https://cdn.example/a.m4a', 'https://cdn.example/b.m4a'],
+        ]);
+        expect(h.player.activeQueue, <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+
+        await h.port.play();
+        h.player.emitState(PlayerState(true, ProcessingState.ready));
+        await _settle();
+        h.log.clear();
+
+        final bool applied = await h.port.replaceUpcoming(
+          const <String>[
+            'https://cdn.example/c.m4a',
+            'https://cdn.example/d.m4a',
+          ],
+          expectedCurrentIndex: 0,
+        );
+        expect(applied, isTrue);
+        expect(
+          h.log.where((String entry) => entry == 'player.stop'),
+          isEmpty,
+          reason: 'hot-swapping upcoming items must never stop active playback',
+        );
+        expect(h.player.replaceUpcomingCalls, hasLength(1));
+        expect(h.player.replaceUpcomingCalls.single.fromIndex, 1);
+        expect(h.player.activeQueue, <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/c.m4a',
+          'https://cdn.example/d.m4a',
+        ]);
+      },
+    );
+
+    test(
+      'replaceUpcoming refuses a stale expected index without touching the native queue',
+      () async {
+        final _Harness h = _newHarness();
+        await h.port.loadQueue(const <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+        await h.port.play();
+        h.player.emitState(PlayerState(true, ProcessingState.ready));
+        h.player.emitIndex(1);
+        await _settle();
+        expect(h.port.currentIndex, 1);
+        h.log.clear();
+
+        final bool applied = await h.port.replaceUpcoming(
+          const <String>['https://cdn.example/c.m4a'],
+          expectedCurrentIndex: 0,
+        );
+
+        expect(applied, isFalse);
+        expect(h.player.replaceUpcomingCalls, isEmpty);
+        expect(h.player.activeQueue, <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+        expect(
+          h.log.where((String entry) => entry == 'player.stop'),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'replaceUpcoming reports false when the driver rolls back a conflicted mutation',
+      () async {
+        final _Harness h = _newHarness();
+        await h.port.loadQueue(const <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+        await h.port.play();
+        h.player.emitState(PlayerState(true, ProcessingState.ready));
+        h.player.replaceUpcomingResult = false;
+
+        final bool applied = await h.port.replaceUpcoming(
+          const <String>['https://cdn.example/c.m4a'],
+          expectedCurrentIndex: 0,
+        );
+
+        expect(applied, isFalse);
+        expect(h.player.activeQueue, <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+      },
+    );
+
+    test(
+      'advanceToNextQueueItem calls seekToNext without stopping or reloading the queue',
+      () async {
+        final _Harness h = _newHarness();
+        await h.port.loadQueue(const <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+        await h.port.play();
+        h.player.emitState(PlayerState(true, ProcessingState.ready));
+        h.log.clear();
+
+        await h.port.advanceToNextQueueItem();
+        await _settle();
+
+        expect(h.log, contains('player.seekToNext'));
+        expect(
+          h.log.where((String entry) => entry == 'player.stop'),
+          isEmpty,
+        );
+        expect(h.player.activeQueue, <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+        expect(h.port.currentIndex, 1);
+        expect(h.indices, contains(1));
+      },
+    );
+
+    test(
+      'replaceUpcoming queued during an in-flight native seek waits for the new index',
+      () async {
+        final _Harness h = _newHarness();
+        await h.port.loadQueue(const <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+          'https://cdn.example/c.m4a',
+        ]);
+        await h.port.play();
+        h.player.emitState(PlayerState(true, ProcessingState.ready));
+        final Completer<void> gate = Completer<void>();
+        h.player.pendingSeekNext = gate;
+
+        final Future<void> advance = h.port.advanceToNextQueueItem();
+        final Future<bool> replace = h.port.replaceUpcoming(
+          const <String>['https://cdn.example/d.m4a'],
+          expectedCurrentIndex: 0,
+        );
+        await _settle();
+        expect(
+          h.player.replaceUpcomingCalls,
+          isEmpty,
+          reason: 'tail mutation must wait behind the in-flight native seek',
+        );
+
+        gate.complete();
+        await advance;
+        expect(await replace, isFalse);
+        expect(h.player.replaceUpcomingCalls, isEmpty);
+        expect(h.port.currentIndex, 1);
+        expect(h.player.activeQueue, <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+          'https://cdn.example/c.m4a',
+        ]);
+      },
+    );
+
+    test(
+      'currentIndexStream forwards index changes and rearms completion latch',
+      () async {
+        final _Harness h = _newHarness();
+        await h.port.loadQueue(const <String>[
+          'https://cdn.example/a.m4a',
+          'https://cdn.example/b.m4a',
+        ]);
+        await h.port.play();
+        h.player.emitState(PlayerState(true, ProcessingState.ready));
+        h.player.emitIndex(1);
+        await _settle();
+
+        expect(h.indices, <int?>[1]);
+        h.player.emitState(PlayerState(true, ProcessingState.completed));
+        await _settle();
+        expect(
+          h.eventTypes,
+          contains(TimelineAudioEventType.completed),
+        );
       },
     );
   });

@@ -34,7 +34,8 @@ export const FAVOURITES_STORAGE_KEY = 'ai-radio.favourites.v1';
 export const RECENT_STORAGE_KEY = 'ai-radio.recent.v1';
 export const STORED_TRACKS_SCHEMA_VERSION = 1;
 export const RECENT_LIMIT = 20;
-export const FAVOURITES_LIMIT = 200;
+/** Liked has no product limit; the numeric bound only keeps scans finite for hostile storage. */
+export const FAVOURITES_LIMIT = Number.MAX_SAFE_INTEGER;
 
 export function toStoredTrack(source: TrackLike): StoredTrack {
   return {
@@ -108,9 +109,10 @@ export function isFavouriteTrack(items: StoredTrack[], id: string): boolean {
   return items.some((item) => item.id === id);
 }
 
-export function toggleFavouriteInList(items: StoredTrack[], track: StoredTrack, limit = FAVOURITES_LIMIT): StoredTrack[] {
+export function toggleFavouriteInList(items: StoredTrack[], track: StoredTrack, limit = Number.MAX_SAFE_INTEGER): StoredTrack[] {
   if (items.some((item) => item.id === track.id)) return items.filter((item) => item.id !== track.id);
-  return [track, ...items.filter((item) => item.id !== track.id)].slice(0, limit);
+  const next = [track, ...items.filter((item) => item.id !== track.id)];
+  return Number.isFinite(limit) ? next.slice(0, limit) : next;
 }
 
 /** Newest first, deduplicated by id, capped at RECENT_LIMIT. Already first is a no-op. */

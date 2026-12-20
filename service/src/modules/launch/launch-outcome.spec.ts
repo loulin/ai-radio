@@ -63,12 +63,9 @@ describe('live generation gate ordering / disabled reasons', () => {
     expect(determineGenerationBlocker(assessment(enabled))).toBeNull();
   });
 
-  it('does not gate live generation on the legacy text-request counter', () => {
+  it('does not gate live generation on a text-request counter', () => {
     const flags = createDefaultRuntimeConfig().flags;
     flags.live_song_generation.enabled = true;
-    // text_song_request.max_per_token_per_day is kept only for contract
-    // compatibility; library matches are free and never exhaust live generation.
-    flags.text_song_request.max_per_token_per_day = 0;
     expect(determineGenerationBlocker(assessment({ flags }))).toBeNull();
     expect(assessment()).not.toHaveProperty('tokenTextQuotaExhausted');
   });

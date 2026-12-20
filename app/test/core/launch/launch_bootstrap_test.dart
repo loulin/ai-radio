@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:ai_radio/src/core/launch/launch_bootstrap.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -212,10 +213,14 @@ void main() {
     );
 
     test(
-      'built-in fallback is contract-shaped and uses environment origins',
+      'built-in fallback is contract-shaped and uses CDN origin for fallback playlist',
       () {
         final LaunchEnvironment env = LaunchEnvironment.fromEnvironment(
-          environment: const <String, String>{},
+          environment: const <String, String>{
+            'AI_RADIO_API_ORIGIN': LaunchEnvironment.debugApiOrigin,
+            'AI_RADIO_CDN_ORIGIN': 'http://192.168.1.20:3301',
+            'AI_RADIO_WEB_ORIGIN': LaunchEnvironment.debugWebOrigin,
+          },
           isRelease: false,
         );
         final LaunchBootstrap b = builtinFallbackBootstrap(env);
@@ -223,13 +228,13 @@ void main() {
         expect(b.apiOrigin, env.apiOrigin);
         expect(b.cdnOrigin, env.cdnOrigin);
         expect(b.webOrigin, env.webOrigin);
-        expect(b.privacyPolicyUrl.toString(), 'http://127.0.0.1:3320/privacy');
-        expect(b.termsOfUseUrl.toString(), 'http://127.0.0.1:3320/terms');
-        expect(b.supportEmail, 'radio-support@lodejs.org');
+        expect(b.privacyPolicyUrl, joinLaunchUrl(env.webOrigin, '/privacy'));
+        expect(b.termsOfUseUrl, joinLaunchUrl(env.webOrigin, '/terms'));
+        expect(b.supportEmail, launchDefaultSupportEmail);
         expect(b.maintenanceEnabled, isFalse);
         expect(
-          b.fallbackPlaylistUrl.toString(),
-          'http://127.0.0.1:3300/manifests/fallback.json',
+          b.fallbackPlaylistUrl,
+          joinLaunchUrl(env.cdnOrigin, '/manifests/fallback.json'),
         );
         expect(b.requiresUpdate, isFalse);
         expect(LaunchBootstrap.parse(b.toJson()).toJson(), b.toJson());
@@ -371,7 +376,120 @@ void main() {
       ).load();
       expect(
         fetcher.requests.single.toString(),
-        'http://127.0.0.1:3320/bootstrap.json',
+        LaunchEnvironment.debugBootstrapUrl,
+      );
+    });
+
+    test(
+      'release build throws instead of falling back to hardcoded origins when uncached',
+      () async {
+        final LaunchEnvironment releaseEnv = LaunchEnvironment.fromEnvironment(
+          environment: const <String, String>{},
+          isRelease: true,
+        );
+        final LaunchBootstrapRepository repo = LaunchBootstrapRepository(
+          environment: releaseEnv,
+          fetcher: FakeBootstrapFetcher(
+            (Uri url) async => throw TimeoutException('bootstrap unreachable'),
+          ),
+        );
+        await expectLater(repo.load(), throwsA(isA<TimeoutException>()));
+      },
+    );
+
+    test(
+      'release build still uses valid cached bootstrap when network fails',
+      () async {
+        await LaunchBootstrapStore(requireHttps: true).write(
+          LaunchBootstrap.parse(
+            bootstrapJson(
+              apiOrigin: LaunchEnvironment.releaseApiOrigin,
+              cdnOrigin: LaunchEnvironment.releaseCdnOrigin,
+              webOrigin: LaunchEnvironment.releaseWebOrigin,
+            ),
+            requireHttps: true,
+          ),
+        );
+        final LaunchEnvironment releaseEnv = LaunchEnvironment.fromEnvironment(
+          environment: const <String, String>{},
+          isRelease: true,
+        );
+        final LaunchBootstrapRepository repo = LaunchBootstrapRepository(
+          environment: releaseEnv,
+          fetcher: FakeBootstrapFetcher(
+            (Uri url) async => throw Exception('offline'),
+          ),
+        );
+        final BootstrapResolution resolution = await repo.load();
+        expect(resolution.source, BootstrapSource.cache);
+        expect(
+          resolution.bootstrap.apiOrigin.toString(),
+          LaunchEnvironment.releaseApiOrigin,
+        );
+      },
+    );
+  });
+
+  group('LaunchBootstrapController.refreshSilently', () {
+    test('respects cooldown unless forced and updates state on new origins', () async {
+      int calls = 0;
+      String currentApi = LaunchEnvironment.debugApiOrigin;
+      final ProviderContainer container = ProviderContainer(
+        overrides: [
+          launchEnvironmentProvider.overrideWithValue(
+            LaunchEnvironment.fromEnvironment(
+              environment: const <String, String>{},
+              isRelease: false,
+            ),
+          ),
+          bootstrapFetcherProvider.overrideWithValue(
+            FakeBootstrapFetcher((Uri url) async {
+              calls++;
+              return bootstrapJson(apiOrigin: currentApi);
+            }),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final BootstrapResolution initial = await container.read(
+        launchBootstrapControllerProvider.future,
+      );
+      expect(calls, 1);
+      expect(
+        initial.bootstrap.apiOrigin.toString(),
+        LaunchEnvironment.debugApiOrigin,
+      );
+
+      // Within cooldown: skipped.
+      currentApi = 'http://10.0.0.5:3300';
+      await container
+          .read(launchBootstrapControllerProvider.notifier)
+          .refreshSilently();
+      expect(calls, 1);
+      expect(
+        container
+            .read(launchBootstrapControllerProvider)
+            .value!
+            .bootstrap
+            .apiOrigin
+            .toString(),
+        LaunchEnvironment.debugApiOrigin,
+      );
+
+      // Forced refresh: fetches immediately and updates state.
+      await container
+          .read(launchBootstrapControllerProvider.notifier)
+          .refreshSilently(force: true);
+      expect(calls, 2);
+      expect(
+        container
+            .read(launchBootstrapControllerProvider)
+            .value!
+            .bootstrap
+            .apiOrigin
+            .toString(),
+        'http://10.0.0.5:3300',
       );
     });
   });

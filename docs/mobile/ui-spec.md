@@ -438,7 +438,7 @@ degraded 原因文案：
 - Liked 空：`No liked songs yet.` + `Tap the heart on a track to save it on this device.`
 - Recent 空：`Nothing played yet.` + `Tracks show up here after they start playing. Saved on this device only.`
 - Recent 在曲目实际播放满 `5 秒` 后记录，按 id 去重，最新在前，最多 20 条；Liked 无上限。两处都只在设备上。
-- 本地行由 `SavedTrack.toLibraryTrack()` 还原：没有 `trackNo` 时显示 `#0`，没有 `vocalStyle`（元数据只有时长）——这是 lean-launch 实现边界，不是设计功能。
+- 本地行由 `SavedTrack.toLibraryTrack()` 还原：没有 `trackNo` 时隐藏序号，没有 `vocalStyle`（元数据只有时长）——这是 lean-launch 实现边界，不是设计功能。
 - 初次读取完成前本地列表按空列表渲染（无独立 loading 态）。
 
 ## 8. Sheets 与法律页

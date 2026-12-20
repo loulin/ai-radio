@@ -4,7 +4,6 @@ import { ApiError, fetchTrack, friendlyErrorCopy, shouldRefreshFlagsFor, type Li
 import { formatDuration } from './format';
 import { useI18n, type Translate } from './i18n';
 import { cleanLibraryCaption, humanizeVoiceLabel } from './libraryPresentation';
-import { withGuestSession, type GuestSession } from './session';
 import { isTrackUuid } from './share';
 
 type LandingState =
@@ -14,7 +13,6 @@ type LandingState =
 
 interface TrackLandingProps {
   apiOrigin: string;
-  session: GuestSession;
   rawTrackId: string;
   /** True when the live station is currently playing this exact track. */
   onAirNow: boolean;
@@ -38,7 +36,6 @@ function landingErrorMessage(state: { error: unknown | null; invalidLink: boolea
 /** Share landing for /?track=<uuid>: resolves the track even after it has left the air. */
 export function TrackLanding({
   apiOrigin,
-  session,
   rawTrackId,
   onAirNow,
   timelineKnown,
@@ -55,7 +52,8 @@ export function TrackLanding({
       return () => { alive = false; };
     }
     setLanding({ status: 'loading' });
-    void withGuestSession(session, () => fetchTrack(apiOrigin, rawTrackId))
+    // Public metadata: never create a guest session or consume its quota for a share link.
+    void fetchTrack(apiOrigin, rawTrackId)
       .then((track) => {
         if (alive) setLanding({ status: 'ready', track });
       })
@@ -65,7 +63,7 @@ export function TrackLanding({
         setLanding({ status: 'error', error, invalidLink: false });
       });
     return () => { alive = false; };
-  }, [apiOrigin, onApiError, rawTrackId, session]);
+  }, [apiOrigin, onApiError, rawTrackId]);
 
   useEffect(() => {
     document.title = landing.status === 'ready'

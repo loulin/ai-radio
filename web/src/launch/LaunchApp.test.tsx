@@ -3,8 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { LaunchApp } from './LaunchApp';
 import { FAVOURITES_STORAGE_KEY, RECENT_STORAGE_KEY } from './localLibrary';
-import { RECENT_PLAY_THRESHOLD_MS } from './RadioRoom';
-import { SLEEP_FADE_MS } from './useTimelinePlayer';
+import { RECENT_PLAY_THRESHOLD_MS, deriveLaunchStatus } from './RadioRoom';
+import { INITIAL_PLAYER_STATE, SLEEP_FADE_MS, type PlayerState } from './useTimelinePlayer';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -104,7 +104,12 @@ let nowResponse: Record<string, unknown>;
 let trackResponse: Record<string, unknown> | null;
 let trackStatus: number;
 let fetchMock: ReturnType<typeof vi.fn>;
-const playMock = vi.fn(() => Promise.resolve());
+const playMock = vi.fn(function (this: HTMLMediaElement) {
+  // Behave like a real media element so status labels follow actual play events.
+  this.dispatchEvent(new Event('play'));
+  this.dispatchEvent(new Event('playing'));
+  return Promise.resolve();
+});
 const pauseMock = vi.fn();
 const loadMock = vi.fn();
 let container: HTMLDivElement;
@@ -273,12 +278,12 @@ describe('LaunchApp welcome, on-air and settings (normal UI)', () => {
     expect(start.disabled).toBe(false);
     expect(playMock).not.toHaveBeenCalled();
 
-    let playsDuringClick = 0;
     await act(async () => {
       start.click();
-      playsDuringClick = playMock.mock.calls.length;
     });
-    expect(playsDuringClick).toBeGreaterThan(0);
+    // Enter is a fresh /now join, so playback starts once that fresh anchor lands (not from the old preload).
+    await waitFor(() => playMock.mock.calls.length > 0);
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/v1/station/now'))).toBe(true);
     await waitFor(() => container.querySelector('[data-testid="on-air"]') !== null);
     const room = container.querySelector('[data-testid="launch-app"]') as HTMLElement;
     expect(room.getAttribute('data-stage')).toBe('onair');
@@ -374,6 +379,9 @@ describe('LaunchApp welcome, on-air and settings (normal UI)', () => {
     expect(privacy).toContain('recently played');
     expect(privacy).toContain('Voice call-in is not offered in this release');
     expect(privacy).toContain('does not request microphone access');
+    expect(privacy).toContain('store the prompt text');
+    expect(privacy).toContain('track identifier');
+    expect(privacy).not.toMatch(/optional fields|style or voice|language or length/i);
     expect(privacy).not.toMatch(/host voices/i);
     expect(privacy).not.toMatch(/anonymous/i);
     await unmountApp();
@@ -415,6 +423,22 @@ describe('LaunchApp welcome, on-air and settings (normal UI)', () => {
     expect(container.querySelector('[data-testid="debug-panel"]')).toBeNull();
     expect(container.textContent ?? '').not.toMatch(BANNED_IN_NORMAL_UI);
     expect(typeof debugState()?.player).toBe('object');
+  });
+});
+
+describe('launch status derivation', () => {
+  const track = { id: 't1', track_no: 1, title: 'Quiet Train', caption: '', duration_sec: 120, is_ai_generated: true, audio_path: '/tracks/t1.m4a' };
+  const state = (patch: Partial<PlayerState>): PlayerState => ({ ...INITIAL_PLAYER_STATE, track, durationSec: 120, source: 'live', ...patch });
+
+  it('never labels error, loading, buffering or a source-less state as Live', () => {
+    expect(deriveLaunchStatus(state({ phase: 'error', error: 'The stream is quiet right now. Trying again shortly.', source: null, track: null }))).toEqual({ key: 'offair', label: 'Off air' });
+    expect(deriveLaunchStatus(state({ phase: 'loading', playing: false })).label).toBe('Tuning in…');
+    expect(deriveLaunchStatus(state({ phase: 'buffering', playing: false })).label).toBe('Buffering…');
+    expect(deriveLaunchStatus(state({ phase: 'playing', playing: true, source: null })).key).toBe('tuning');
+    expect(deriveLaunchStatus({ ...INITIAL_PLAYER_STATE })).toEqual({ key: 'tuning', label: 'Tuning in…' });
+    expect(deriveLaunchStatus(state({ phase: 'playing', playing: true }))).toEqual({ key: 'live', label: 'Live' });
+    expect(deriveLaunchStatus(state({ phase: 'paused', playing: false }))).toEqual({ key: 'paused', label: 'Paused' });
+    expect(deriveLaunchStatus(state({ phase: 'playing', playing: true, source: 'fallback' }))).toEqual({ key: 'backup', label: 'Backup playlist' });
   });
 });
 
@@ -771,9 +795,11 @@ describe('LaunchApp strict live, sleep, share, local library and landing', () =>
     expect(container.querySelector('[data-testid="landing-off-air"]')).toBeNull();
     expect(container.querySelector('[data-testid="welcome"]')).toBeNull();
     expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith(`/v1/tracks/${TRACK_ID}`))).toBe(true);
-    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/v1/session'))).toBe(true);
+    // The landing is public metadata: it must never create a guest session or spend its quota.
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith('/v1/session'))).toBe(false);
     const playsBefore = playMock.mock.calls.length;
     await act(async () => { (container.querySelector('[data-testid="landing-listen"]') as HTMLButtonElement).click(); });
+    await waitFor(() => playMock.mock.calls.length > playsBefore);
     expect(playMock.mock.calls.length).toBeGreaterThan(playsBefore);
     await waitFor(() => container.querySelector('[data-testid="on-air"]') !== null);
     expect(container.querySelector('[data-testid="launch-app"]')?.getAttribute('data-stage')).toBe('onair');

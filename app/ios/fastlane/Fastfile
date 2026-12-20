@@ -1,0 +1,136 @@
+require "plist"
+
+default_platform(:ios)
+
+BUNDLE_ID = "org.lodejs.radio".freeze
+APP_DIR = File.expand_path("../..", __dir__).freeze
+
+def required_env!(name)
+  value = ENV[name].to_s.strip
+  UI.user_error!("Missing required environment variable: #{name}") if value.empty?
+  value
+end
+
+def asc_api_key!
+  key_id = required_env!("ASC_KEY_ID")
+  issuer_id = required_env!("ASC_ISSUER_ID")
+  key_path = required_env!("ASC_KEY_PATH")
+  UI.user_error!("ASC_KEY_PATH does not exist: #{key_path}") unless File.exist?(key_path)
+
+  app_store_connect_api_key(
+    key_id: key_id,
+    issuer_id: issuer_id,
+    key_filepath: key_path,
+    in_house: false
+  )
+end
+
+def write_export_options_plist!(team_id, profile_name)
+  UI.user_error!("Missing provisioning profile name for #{BUNDLE_ID}") if profile_name.to_s.strip.empty?
+
+  plist_path = File.join(APP_DIR, "build", "ios", "ExportOptions.plist")
+  FileUtils.mkdir_p(File.dirname(plist_path))
+  options = {
+    "method" => "app-store-connect",
+    "signingStyle" => "manual",
+    "teamID" => team_id,
+    "provisioningProfiles" => {
+      BUNDLE_ID => profile_name
+    },
+    "uploadSymbols" => true,
+    "stripSwiftSymbols" => true,
+    "compileBitcode" => false
+  }
+  File.write(plist_path, Plist::Emit.dump(options))
+  plist_path
+end
+
+platform :ios do
+  desc "One-time local bootstrap: create/register org.lodejs.radio App Store profile in Match"
+  lane :bootstrap_certs do
+    api_key = asc_api_key!
+    match(
+      type: "appstore",
+      app_identifier: BUNDLE_ID,
+      readonly: false,
+      api_key: api_key
+    )
+  end
+
+  desc "Sync App Store signing certificate and provisioning profile (read-only)"
+  lane :sync_certs do
+    api_key = asc_api_key!
+    match_options = {
+      type: "appstore",
+      app_identifier: BUNDLE_ID,
+      readonly: true,
+      api_key: api_key
+    }
+    match_options[:keychain_name] = ENV["MATCH_KEYCHAIN_NAME"] if ENV["MATCH_KEYCHAIN_NAME"]
+    match_options[:keychain_password] = ENV["MATCH_KEYCHAIN_PASSWORD"] if ENV["MATCH_KEYCHAIN_PASSWORD"]
+    match(match_options)
+  end
+
+  desc "Build signed release IPA using Match provisioning profile"
+  lane :build do |options|
+    options ||= {}
+    team_id = required_env!("TEAM_ID")
+    build_name = options[:build_name] || ENV["BUILD_NAME"]
+    build_number = options[:build_number] || ENV["BUILD_NUMBER"]
+
+    sync_certs
+
+    profile_mapping = Actions.lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING] || {}
+    profile_name = profile_mapping[BUNDLE_ID]
+    export_options_path = write_export_options_plist!(team_id, profile_name)
+
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path: File.join(APP_DIR, "ios", "Runner.xcodeproj"),
+      team_id: team_id,
+      bundle_identifier: BUNDLE_ID,
+      code_sign_identity: "Apple Distribution",
+      profile_name: profile_name,
+      targets: ["Runner"],
+      build_configurations: ["Release", "Profile"]
+    )
+
+    version_flags = []
+    version_flags << "--build-name=#{build_name}" unless build_name.to_s.strip.empty?
+    version_flags << "--build-number=#{build_number}" unless build_number.to_s.strip.empty?
+
+    Dir.chdir(APP_DIR) do
+      Bundler.with_unbundled_env do
+        sh("flutter", "pub", "get")
+        sh("flutter", "build", "ipa", "--release", "--export-options-plist", export_options_path, *version_flags)
+      end
+    end
+
+    ipa_path = Dir.glob(File.join(APP_DIR, "build", "ios", "ipa", "*.ipa")).first
+    UI.user_error!("No .ipa produced under build/ios/ipa") unless ipa_path
+    ENV["IPA_PATH"] = ipa_path
+    UI.success("Built release IPA: #{ipa_path}")
+  end
+
+  desc "Upload IPA to TestFlight (internal only; does not submit for review)"
+  lane :upload_testflight do |options|
+    options ||= {}
+    ipa_path = options[:ipa] || ENV["IPA_PATH"] || Dir.glob(File.join(APP_DIR, "build", "ios", "ipa", "*.ipa")).first
+    UI.user_error!("No .ipa found to upload") unless ipa_path && File.exist?(ipa_path)
+
+    pilot(
+      api_key: asc_api_key!,
+      ipa: ipa_path,
+      app_identifier: BUNDLE_ID,
+      skip_waiting_for_build_processing: false,
+      distribute_external: false
+    )
+    UI.success("Uploaded #{ipa_path} to TestFlight")
+  end
+
+  desc "Build signed release IPA and upload to TestFlight"
+  lane :beta do |options|
+    build(options)
+    upload_testflight(ipa: ENV["IPA_PATH"])
+  end
+end

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { RoomSettingsDto } from '../../../common/domain.types';
+import { resolveInternalToken } from '../../../common/runtime-secrets';
 
 export type MediaCommand =
   | {
@@ -33,7 +34,7 @@ export class MediaWorkerClient {
   }
 
   private getInternalToken(): string {
-    return process.env.INTERNAL_TOKEN ?? 'ai-radio-local-internal-token';
+    return resolveInternalToken();
   }
 
   async sendRoomCommandWithStatus(

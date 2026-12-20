@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:ai_radio/src/core/launch/launch_api.dart';
+import 'package:ai_radio/src/core/launch/launch_flags.dart';
 import 'package:ai_radio/src/core/launch/local_library.dart';
 import 'package:ai_radio/src/design_system/design_system.dart';
 import 'package:ai_radio/src/features/launch/launch_keys.dart';
@@ -658,6 +661,39 @@ void main() {
       );
     });
 
+    launchTest('On Air saves without displaying a synthetic #0 serial', (
+      WidgetTester tester,
+    ) async {
+      final LaunchTestHarness h = await pumpLaunchApp(tester);
+      await pumpUntilFound(tester, find.byKey(LaunchKeys.onAirTrackTitle));
+      await pumpFor(tester, const Duration(milliseconds: 250));
+      await tapKey(tester, LaunchKeys.onAirFavouriteButton);
+      await pumpFor(tester, const Duration(milliseconds: 200));
+      final String savedId = h.state.trackId!;
+      expect(
+        h.container
+            .read(localLibraryControllerProvider)
+            .favourites
+            .single
+            .trackNo,
+        isNull,
+      );
+
+      await tapKey(tester, LaunchKeys.tabLibrary);
+      await pumpUntilFound(tester, find.byKey(LaunchKeys.libraryView));
+      await tapKey(tester, LaunchKeys.libraryTabLiked);
+      await pumpFor(tester, const Duration(milliseconds: 200));
+      expect(find.byKey(LaunchKeys.libraryTrack(savedId)), findsOneWidget);
+      expect(find.text('#0'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(LaunchKeys.libraryTrack(savedId)),
+          matching: find.textContaining('#'),
+        ),
+        findsNothing,
+      );
+    });
+
     launchTest('library_browse disabled hides the Library tab', (
       WidgetTester tester,
     ) async {
@@ -671,5 +707,178 @@ void main() {
       expect(find.byKey(LaunchKeys.tabOnAir), findsOneWidget);
       expect(h.backend.requestsTo('/v1/library'), isEmpty);
     });
+
+    launchTest('Library tab stays on On Air when library_browse returns', (
+      WidgetTester tester,
+    ) async {
+      final LaunchTestHarness h = await pumpLaunchApp(tester);
+      await pumpUntilFound(tester, find.byKey(LaunchKeys.onAirTrackTitle));
+      await pumpFor(tester, const Duration(milliseconds: 250));
+      await tapKey(tester, LaunchKeys.tabLibrary);
+      await pumpUntilFound(tester, find.byKey(LaunchKeys.libraryView));
+
+      h.backend.libraryBrowse = false;
+      await h.container
+          .read(launchFlagsControllerProvider.notifier)
+          .refreshNow();
+      await pumpFor(tester, const Duration(milliseconds: 250));
+      expect(find.byKey(LaunchKeys.tabLibrary), findsNothing);
+      expect(find.byKey(LaunchKeys.onAirView), findsOneWidget);
+
+      h.backend.libraryBrowse = true;
+      await h.container
+          .read(launchFlagsControllerProvider.notifier)
+          .refreshNow();
+      await pumpFor(tester, const Duration(milliseconds: 250));
+      expect(find.byKey(LaunchKeys.tabLibrary), findsOneWidget);
+      expect(find.byKey(LaunchKeys.onAirView), findsOneWidget);
+      expect(find.byKey(LaunchKeys.libraryView), findsNothing);
+    });
+  });
+
+  launchTest('a stale queued poll cannot overwrite a newer request result', (
+    WidgetTester tester,
+  ) async {
+    final FakeLaunchBackend backend = FakeLaunchBackend()
+      ..requestResponse = requestResultJson(
+        outcome: 'queued',
+        requestId: 'req-old',
+        queuePosition: 1,
+        etaSeconds: 20,
+        request: <String, dynamic>{
+          'id': 'req-old',
+          'status': 'queued',
+          'prompt': 'old',
+          'queue_position': 1,
+          'eta_seconds': 20,
+        },
+      );
+    final Completer<LaunchHttpResponse> oldPoll =
+        Completer<LaunchHttpResponse>();
+    backend.requestInterceptor = (LaunchHttpRequest request) async {
+      if (request.method == 'GET' &&
+          request.uri.path == '/v1/requests/req-old') {
+        return oldPoll.future;
+      }
+      return null;
+    };
+    final LaunchTestHarness h = await pumpLaunchApp(tester, backend: backend);
+    await _openRequest(tester, h);
+    await _submitPrompt(tester, 'An older queued idea');
+    await pumpUntilFound(tester, find.byKey(LaunchKeys.requestResultCard));
+    expect(
+      textOf(tester, LaunchKeys.requestResultOutcome),
+      'Your song is in the studio.',
+    );
+
+    await tester.pump(const Duration(seconds: 9));
+    await pumpFor(tester, const Duration(milliseconds: 200));
+    expect(backend.requestsTo('/v1/requests/req-old'), hasLength(1));
+
+    backend.requestResponse = backend.defaultRequestResponse();
+    await _submitPrompt(tester, 'A newer library idea');
+    await pumpUntilFound(tester, find.byKey(LaunchKeys.requestResultTitle));
+    expect(textOf(tester, LaunchKeys.requestResultOutcome), "You're next.");
+    expect(textOf(tester, LaunchKeys.requestResultTitle), 'Morning Sun');
+
+    oldPoll.complete(
+      jsonResponse(
+        200,
+        requestResultJson(
+          outcome: 'queued',
+          requestId: 'req-old',
+          queuePosition: 1,
+          etaSeconds: 3,
+          request: <String, dynamic>{
+            'id': 'req-old',
+            'status': 'scheduled',
+            'prompt': 'old',
+            'queue_position': 1,
+            'eta_seconds': 3,
+          },
+        ),
+      ),
+    );
+    await pumpFor(tester, const Duration(milliseconds: 350));
+    expect(textOf(tester, LaunchKeys.requestResultOutcome), "You're next.");
+    expect(textOf(tester, LaunchKeys.requestResultTitle), 'Morning Sun');
+  });
+
+  launchTest('editing a prompt after a retryable failure uses a new key', (
+    WidgetTester tester,
+  ) async {
+    final FakeLaunchBackend backend = FakeLaunchBackend()..requestFails = true;
+    final LaunchTestHarness h = await pumpLaunchApp(tester, backend: backend);
+    await _openRequest(tester, h);
+    await _submitPrompt(tester, 'Morning sunlight acoustic indie folk');
+    await pumpUntilFound(tester, find.byKey(LaunchKeys.requestError));
+
+    backend.requestFails = false;
+    await tester.enterText(
+      find.byKey(LaunchKeys.requestPromptInput),
+      'A genuinely different quiet-hour idea',
+    );
+    await pumpFor(tester, const Duration(milliseconds: 150));
+    await tapKey(tester, LaunchKeys.requestSubmitButton);
+    await pumpUntilFound(tester, find.byKey(LaunchKeys.requestResultCard));
+
+    final List<LaunchHttpRequest> attempts = backend.requestsTo(
+      '/v1/requests',
+      method: 'POST',
+    );
+    expect(attempts, hasLength(2));
+    expect(attempts[0].body!['prompt'], isNot(attempts[1].body!['prompt']));
+    expect(
+      attempts[0].headers['Idempotency-Key'],
+      isNot(attempts[1].headers['Idempotency-Key']),
+    );
+  });
+
+  launchTest('candidate retry reuses the key bound to its track id', (
+    WidgetTester tester,
+  ) async {
+    final FakeLaunchBackend backend = FakeLaunchBackend()
+      ..requestResponse = requestResultJson(
+        outcome: 'no_match',
+        similarTracks: <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'candidate-retry',
+            'title': 'Closest Light',
+            'caption': 'A gentle near match.',
+            'duration_sec': 120.0,
+            'audio_path': '/tracks/candidate-retry.m4a',
+            'is_ai_generated': true,
+          },
+        ],
+      );
+    final LaunchTestHarness h = await pumpLaunchApp(tester, backend: backend);
+    await _openRequest(tester, h);
+    await _submitPrompt(tester, 'An impossible idea');
+    await pumpUntilFound(
+      tester,
+      find.byKey(LaunchKeys.requestSimilarButton('candidate-retry')),
+    );
+
+    backend.requestFails = true;
+    await tapKey(tester, LaunchKeys.requestSimilarButton('candidate-retry'));
+    await pumpUntilFound(tester, find.byKey(LaunchKeys.requestError));
+    backend
+      ..requestFails = false
+      ..requestResponse = backend.defaultRequestResponse();
+    await pumpFor(tester, const Duration(milliseconds: 200));
+    await tapKey(tester, LaunchKeys.requestSimilarButton('candidate-retry'));
+    await pumpUntilFound(tester, find.byKey(LaunchKeys.requestResultTitle));
+
+    final List<LaunchHttpRequest> requests = backend.requestsTo(
+      '/v1/requests',
+      method: 'POST',
+    );
+    expect(requests, hasLength(3));
+    expect(requests[1].body, <String, dynamic>{'track_id': 'candidate-retry'});
+    expect(requests[2].body, <String, dynamic>{'track_id': 'candidate-retry'});
+    expect(
+      requests[1].headers['Idempotency-Key'],
+      requests[2].headers['Idempotency-Key'],
+    );
   });
 }

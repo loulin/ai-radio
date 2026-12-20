@@ -177,3 +177,23 @@ export function buildFallbackCycle(params: {
   }
   return ordered;
 }
+
+/**
+ * Builds a fallback cycle that can only contain eligible library tracks.
+ * Stale current/future ids for taken-down or unavailable tracks are dropped
+ * before choosing the cursor, so they cannot re-enter metadata or playback.
+ */
+export function buildEligibleFallbackCycle(params: {
+  currentTrackId: string | null;
+  futureTrackIds: readonly string[];
+  rotationTrackIds: readonly string[];
+  eligibleTrackIds: ReadonlySet<string>;
+}): string[] {
+  const isEligible = (id: string | null): id is string =>
+    id !== null && params.eligibleTrackIds.has(id);
+  return buildFallbackCycle({
+    currentTrackId: isEligible(params.currentTrackId) ? params.currentTrackId : null,
+    futureTrackIds: params.futureTrackIds.filter((id) => isEligible(id)),
+    rotationTrackIds: params.rotationTrackIds.filter((id) => isEligible(id)),
+  });
+}

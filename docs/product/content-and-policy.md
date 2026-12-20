@@ -73,7 +73,7 @@ AI 披露必须在实际路径里可见，不能只放在设置深处。当前�
 
 - 报告存 `launch_reports`，初始 `status = 'received'`（`launch-request.service.ts:825-865`）。没有自动下架。
 - 内部（受 token 保护的 `/internal/v1/launch/takedown`）支持 `action: take_down | restore` 与可选 `reason`（≤500）。这是运维接口，不是面向用户的审核后台。
-- 下架后：`/v1/station/now` 的下一个计划排除该 track；曲库/搜索/匹配/`/v1/tracks/:id` 过滤；CDN 返回也会检查 `launch_track_takedowns`（`launch-timeline.service.ts`、`launch-request.service.ts`、`launch-cdn.controller.ts`）。已开始播放的当前段与重排策略需由内部逻辑处理（不保证立刻切断正在播的段）。
+- 下架后：如果该曲目正在播，当前段立即结束并从 `now` 起重排，`schedule_version` 递增；时间线、曲库、搜索、匹配、`/v1/tracks/:id` 与 CDN 都过滤 `launch_track_takedowns`。CDN 代理返回 `no-store`，避免下架后继续命中长缓存。
 - 未实现的可视化审核台、处理 SLA、申诉流程、审核人权限模型：**TBD**。举报成功文案承诺 "we'll remove it from the station" 的是运营后的可能结果，不表示自动下架。
 - 内部还提供 flags/reschedule/status 等接口；用户永远看不到这些术语。
 
@@ -82,7 +82,7 @@ AI 披露必须在实际路径里可见，不能只放在设置深处。当前�
 | 数据 | 收集/保存 | 位置/期限 |
 | :--- | :--- | :--- |
 | 请求文本 prompt | 用户提交时保存（trim；最多 300） + outcome/status/timestamps + request id | 服务端数据库；未来匹配/公开节目可见；法律说明「可能公开播出」 |
-| 可选请求字段 | Web `More options`（style/language/length）可能随请求存；Native 不发送 | 服务端；当前默认只做匹配不生成 |
+| 请求附加字段 | Native 与 Web 都只提交 `prompt` 或 `track_id`，不发送 style/language/length | — |
 | 举报 | reason、可选 details（≤1000）、track_id 或 request_id、guest token id | 服务端 `launch_reports`；直到审核所需 |
 | Guest pass | 随机签名 token，30 天；不含姓名/邮箱。Native Keychain/Keystore（备选内存）；Web HttpOnly cookie `ai_radio_guest` | 设备侧；过期或 401 重发；法律称可用 email 请求访问/纠正/删除 |
 | 限流 | 以带 secret 的 HMAC(IP, scope, UTC 日) 为键的日计数；不是明文 IP | 服务端；日计数当日有效；另有普通技术日志（IP/UA/时间戳等） |

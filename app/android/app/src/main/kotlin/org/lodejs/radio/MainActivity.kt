@@ -1,4 +1,4 @@
-package com.midnightfm.ai_radio
+package org.lodejs.radio
 
 import com.ryanheise.audioservice.AudioServiceActivity
 

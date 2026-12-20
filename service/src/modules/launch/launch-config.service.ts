@@ -11,6 +11,7 @@ import {
   mergeRuntimeConfig,
   parseStoredRuntimeConfig,
   resolveModelProvider,
+  runtimeConfigsEqual,
   validateConfigUpdate,
   type LaunchConfigResponse,
   type LaunchRuntimeConfig,
@@ -106,6 +107,9 @@ export class LaunchConfigService {
       const currentRuntime = parseStoredRuntimeConfig(res.rows[0].config_json);
       const nextRuntime = mergeRuntimeConfig(currentRuntime, patch);
       nextRuntime.flags.live_song_generation.worker_online = false;
+      if (runtimeConfigsEqual(currentRuntime, nextRuntime)) {
+        return { runtime: currentRuntime, flagsVersion: currentVersion };
+      }
       const nextVersion = currentVersion + 1;
       await client.query(
         `UPDATE launch_runtime_config

@@ -64,6 +64,8 @@ LaunchApi (GET /v1/station/now, 每 15 s 轮询)
 
 `launch_bootstrap.dart` 内置 release 默认 `https://radio.lodejs.org`、`https://radio-api.lodejs.org`、`https://radio-cdn.lodejs.org`；debug 与测试使用 `127.0.0.1`。
 
+平台网络策略：Android 的 `src/main/res/xml/network_security_config.xml` 只允许 HTTPS；`localhost` / `127.0.0.1` / `10.0.2.2` 的明文例外只存在于 `src/debug/res/xml/network_security_config.xml`，release/profile 不包含该例外。iOS 本地开发所需的 `NSAllowsLocalNetworking` 仍保留在主 `Info.plist`，当前未按构建配置拆分 release plist；release 对 bootstrap / API / CDN 的 HTTPS 约束由 `LaunchEnvironment` 内置生产地址和 `requireHttps` 校验保证，而不是 ATS 级隔离。
+
 ## 运行
 
 ```bash
@@ -92,7 +94,7 @@ flutter test integration_test/launch_e2e_test.dart -d <device-id>
 
 集成测试需要本地服务与 web 栈已启动；Android 上先做上面的 `adb reverse`，iOS 模拟器直接访问 `127.0.0.1`。单测覆盖：bootstrap / flags / API 解析、时间轴数学与轮询、严格直播恢复、睡眠定时、本地 Liked/Recent、`just_audio` 端口与音频焦点、`RadioAudioHandler` 的无障碍 / 不变量 / 封面，以及各 launch 页面的 Widget 测试。
 
-验证边界（2026-12-19 快照）：`flutter analyze --no-pub` 通过，`flutter test --no-pub` 240 passed；这些结果需在各自开发机按上面的命令重新执行，不代表其他机器自动通过。仍需要真机人工确认的项目包括实体 iPhone 锁屏 / 控制中心、真实扬声器听感、有线或蓝牙按键、来电 / 路由切换、真实 15/30/60 分钟到期，以及生产部署 / 商店提交。法务页已说明人声（如有）为合成，且 App 不含麦克风录音权限或插件。
+验证边界（2026-12-19 快照）：`flutter analyze --no-pub` 通过，`flutter test --no-pub` 256 passed；这些结果需在各自开发机按上面的命令重新执行，不代表其他机器自动通过。仍需要真机人工确认的项目包括实体 iPhone 锁屏 / 控制中心、真实扬声器听感、有线或蓝牙按键、来电 / 路由切换、真实 15/30/60 分钟到期，以及生产部署 / 商店提交。法务页已说明人声（如有）为合成，且 App 不含麦克风录音权限或插件。
 
 ## 目录
 

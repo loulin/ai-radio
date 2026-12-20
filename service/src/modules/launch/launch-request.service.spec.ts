@@ -254,9 +254,11 @@ function setup(options: SetupOptions = {}) {
   };
   const usage = {
     calls: [] as string[],
+    clients: [] as unknown[],
     allowed: options.usageAllowed ?? true,
-    async consume(scope: string) {
+    async consume(scope: string, _subject: string, _limit: number, _nowMs: number, client?: unknown) {
       this.calls.push(scope);
+      this.clients.push(client);
       return { allowed: this.allowed };
     },
     async release() {
@@ -409,6 +411,7 @@ describe('LaunchRequestService direct { track_id } requests', () => {
       'FEATURE_DISABLED',
     );
     expect(disabled.db.launchRequests).toEqual([]);
+    expect(disabled.usage.calls).toEqual([]);
 
     const limited = setup({ usageAllowed: false });
     limited.db.add(fakeTrack({ id: TRACK_A, trackNo: 1 }));
@@ -418,7 +421,27 @@ describe('LaunchRequestService direct { track_id } requests', () => {
       'IP_RATE_LIMITED',
     );
     expect(limited.usage.calls.length).toBe(1);
+    expect(limited.usage.clients[0]).toBe(limited.db.client);
     expect(limited.db.launchRequests).toEqual([]);
+  });
+
+  it('rejects invalid payloads before touching the daily quota', async () => {
+    const { service, db, usage } = setup({ usageAllowed: false });
+    await expectHttpError(service.createRequest(request('bad'), guest, { prompt: '   ' }), 422, 'INVALID_PROMPT');
+    expect(usage.calls).toEqual([]);
+    expect(db.launchRequests).toEqual([]);
+  });
+
+  it('does not consume quota again on an idempotent retry even when the quota is now exhausted', async () => {
+    const { service, db, usage, upcoming } = setup();
+    db.add(fakeTrack({ id: TRACK_A, trackNo: 1 }));
+    const first = await service.createRequest(request('retry-key'), guest, { track_id: TRACK_A });
+    usage.allowed = false;
+    const replay = await service.createRequest(request('retry-key'), guest, { track_id: TRACK_A });
+    expect(replay).toEqual(first);
+    expect(usage.calls).toEqual(['request_ip']);
+    expect(upcoming).toHaveLength(1);
+    expect(db.launchRequests).toHaveLength(1);
   });
 
   it('replays the stored response for the same Idempotency-Key without double scheduling', async () => {

@@ -81,11 +81,11 @@ TimelineController → RadioAudioHandler → audio_service → 系统媒体卡�
 
 ### 4.1 加入直播与展示
 
-1. `start()` 先取 bootstrap / `LaunchApi`，绑定 port，再计时 `GET /v1/station/now`。`offset` 由 `serverNowMs - startedAtMs` 得出并 clamp 到 `[0, duration]`，随后 `port.load(cdnUrlFor(audio_path))`、按 offset `seek`、`play`。成功进入 `playing`；`/now` 连续失败两次（间隔 350 ms）则尝试 fallback。
+1. `start()` 先取 bootstrap / `LaunchApi`，绑定 port，再计时 `GET /v1/station/now`。`offset` 由 `serverNowMs - startedAtMs` 得出并 clamp 到 `[0, duration]`，随后 `port.loadQueue([当前曲目, 后续可播曲目最多 2 首], initialPosition: offset)`、`play`。成功进入 `playing`；`/now` 连续失败两次（间隔 350 ms）则尝试 fallback。
 2. 每次取 `now` 在请求前后读本地单调钟：`rtt = t1 - t0`，`serverTimeAtAnchor = server_time_ms + round(rtt / 2)`，锚点为响应时刻 `t1`；后续 `serverNow = anchor + max(0, monoNow - anchorMono)`。未同步时退化为 wall time。这里是一次样本的半 RTT 估计，不做多轮最小 RTT 或漂移滤波。
 3. `positionSec` 在 250 ms ticker 上由本地锚点推进并 clamp；`playerPositionSec` 只来自真实 port position 事件，收到后会重锚点。UI 进度条和语义均为只读（`Live progress`），没有用户 seek 手势。
-4. 每 15 s 轮询 `now`，但暂停锁存、边界处理、轮询进行中或正在加载时跳过。同 track 的轮询不重启音频：仅更新 `nextTitle` / RTT，并在 `schedule_version` 更大时记录 `pendingScheduleVersion`。track id 不同则立刻按新 `now` 的实时 offset 切歌（暂停期间不轮询）。
-5. 边界由三条路径之一触发：250 ms ticker、按剩余时长安排的一次性 timer（+60 ms）、port 的 `completed` 事件。直播边界优先使用已轮询到、且 track 不同的 `_pendingNow`；否则最多 3 次重新取 `now`（间隔 350 ms），仍失败进入 fallback。此处才应用 pending 的新 schedule version。fallback 边界则按 manifest 时钟取下一段。
+4. 每 15 s 轮询 `now`，但暂停锁存、边界处理、轮询进行中或正在加载时跳过。同 track 的轮询不重启当前音频：更新 RTT / `nextTitle`，并在 `schedule_version` 或 `upcoming_tracks` 变化时通过 `port.replaceUpcoming(expectedCurrentIndex)` 热替换当前项之后的未播项；距当前项边界不足 2.5 s 时跳过替换，由原生切歌后的索引事件触发新轮询再补齐。服务端快照若 `started_at_ms` 早于当前队列段则视为旧快照、不得回跳，并按 1.6 s 间隔最多补拉 3 次（短音频不必等满 15 s）；track id 指向更后的新段则按新 `now` 的实时 offset 切歌。重复曲目按排片开始时间判断，不拿整段历史 id 查重。
+5. 有预排队后续项时，切歌由原生播放队列的 `currentIndex` 变更驱动：`JustAudioTimelinePort` 转发 `currentIndexStream`，controller 将 `trackId`、标题、时长、锚点与 `scheduleVersion` 更新为新项并立即轮询补齐队尾；全程不 `stop()`、不 `setUrl()`。无下一首可排队（旧服务端、fallback gap 或队尾耗尽）时保留边界路径：250 ms ticker、按剩余时长的一次性 timer（+60 ms）或 port 的 `completed` 事件触发，直播最多 3 次取 `now`（间隔 350 ms），仍失败进入 fallback。有下一首时边界 timer 是 +2.5 s 的 watchdog，并随真实 port position 重锚；watchdog 上限取当前曲目 `durationStream` 上报的原生时长（每次换曲重置为 null，未上报则回退 `duration_sec`），元数据结束后仍到的 position 回调只保留/重排既有 timer，不会把 watchdog 取消。它先从原生 `currentIndex` 补偿延迟的索引事件，若 iOS 锁屏下 AVQueuePlayer 确实到达曲末却没有自动推进，则调用 `port.advanceToNextQueueItem()`（just_audio `seekToNext`）促使同一原生队列进入下一项，不 `stop()` / 不重建播放器；两次短重试后仍无进展才走完整边界恢复。真实原生 `completed` 事件不因本地位置估算而被丢弃。
 
 ### 4.2 暂停锁存与严格直播
 
@@ -102,7 +102,7 @@ TimelineController → RadioAudioHandler → audio_service → 系统媒体卡�
 - fallback manifest 的加载顺序：内存 → SharedPreferences（`ai_radio_launch_fallback_manifest_v1`）→ `bootstrap.fallbackPlaylistUrl`（2.8 s 超时）。manifest 以 `epoch_ms` 为起点、按各 track `duration_sec` 和 `gap_ms` 循环，`cursorAt(serverNow)` 得到当前 track、offset 与 gap。没有可用 manifest 时进入 `error`，不是空白播放。
 - 直播连接两次失败、轮询连续两次失败（中间一次 900 ms 重试）、边界三次取不到下一段、恢复两次失败，都会进入 fallback。fallback 状态每 15 s 的 poll timer 会尝试 `_attemptLiveRecovery()`，成功即切回 live；轮询获取 `now` 遇服务端门禁时仍留在 fallback，同时提升 `serverRefreshSignal` 让 flags 重新校验。
 - 音频错误 / 位置停滞进入 `reconnecting`：直播侧最多两次（第二次前 500 ms）重新取 `now` 并按 live offset 重载；仍失败进 fallback。fallback 侧重新加载 manifest 并按时钟重入，失败进 error。
-- 前台 stall watchdog：只在此前确实收到过 port position 时启用，若 7 s 没有推进则触发恢复。App 进后台时挂起该 watchdog（iOS 锁屏时位置流可能停止，不能误判）；后台仍保留原生错误 / completed 与边界 timer。回前台不解除暂停锁存，但会刷新 live 状态或尝试 fallback→live。
+- 前台 stall watchdog：只在此前确实收到过 port position 时启用，若 7 s 没有推进则触发恢复。App 进后台时挂起该 watchdog（iOS 锁屏时位置流可能停止，不能误判）；后台由已加载的原生队列继续播放，原生错误 / `currentIndex` / `completed` 仍驱动状态，边界 timer 仅对无后续队列的旧路径直接恢复，对有后续项时只作宽容的队列 watchdog。回前台不解除暂停锁存，但会刷新 live 状态或尝试 fallback→live。
 - poll timer 在 `error` 相每 15 s 静默 `retry()`，在 fallback 相尝试回到 live。服务端门禁错误（`MAINTENANCE_MODE` / `PLAYBACK_DISABLED` / `FEATURE_DISABLED` / 403 / 503）会停音、进入 `error` 并递增 `serverRefreshSignal`；shell 看到信号或 live 恢复后主动 `refreshNow()` flags。
 - 所有路径由单一 `_disposed` 守卫；provider dispose 取消 timer / 订阅并静默暂停 port。异步续体都要重查 disposed、当前 track / source 与暂停锁存，防旧响应覆盖新状态。
 
@@ -113,7 +113,7 @@ TimelineController → RadioAudioHandler → audio_service → 系统媒体卡�
 `JustAudioTimelinePort` 持有一个 `AudioPlayer`，构造时显式设置 `handleInterruptions: false` 与 `handleAudioSessionActivation: false`，所以 `audio_session` 是唯一的 session 配置 / 激活 / 失活所有者，`just_audio` 不成为第二个音频焦点所有者。port 在 `play()` 前调用 `setActive(true)` 等待结果；session 不存在或激活被拒时抛 `StateError`，controller 捕获后进入 error，不留下“playing 但没声音”的状态。
 
 - `audio_session` 配置为 `AudioSessionConfiguration.music()`；自有 `pause()`、系统暂停、`becoming noisy` 与 `dispose()` 都释放 session；非 duck 中断开始即暂停，duck 时把音量降到原值的 30%，duck 结束后还原；中断结束永不自动恢复。
-- `load()` 先 `stop()` 旧源，再 `setVolume`、`setUrl(url)`；这避免 `just_audio` 在上一首 completed 后自动开始新源，并重置事件 mapper。`play()` 只发起播放请求，不等待整首歌结束；返回后的完成/错误经事件流传回。
+- `loadQueue()` 先 `stop()` 旧源，再 `setVolume`、`setAudioSources`（`initialIndex=0`、`initialPosition=offset`），将当前曲目与后续曲目装入同一个原生队列；`play()` 只发起播放请求，不等待整首歌结束。`replaceUpcoming(urls, expectedCurrentIndex: n)` 仅在原生 `currentIndex == n` 时执行事务式队尾替换：先 append 新队尾，再从后向前逐项移除旧队尾，每步检查原生索引；冲突或异常时按原始快照恢复旧队列并回滚追加项，返回是否应用，绝不调用 `stop()`。`advanceToNextQueueItem()` 也串行在队列 mutation chain 中，通过 just_audio `seekToNext` 推动卡住的队列。`currentIndexStream` 转发原生索引变化，并重置事件 mapper 的完成 / 错误锁存；`completed` / error / paused 仍按原有事件契约传回。
 - `JustAudioTimelineEventMapper` 每次 load 重新布置：completed 每源只锁存一次，新源重置；自有 `pause()` 不当作外部暂停，外部暂停仍发出 `paused`；error 每个错误 episode 锁存一次，新 load 重置。
 - 音频是 CDN 上的普通 AAC / `.m4a` 媒体文件（服务端也提供 `.opus` 路径，当前 App 只消费 `audio_path` 的 `.m4a`）。不存在 PCM ring buffer、20 ms 帧或 WebSocket 音频。
 
@@ -127,13 +127,13 @@ TimelineController → RadioAudioHandler → audio_service → 系统媒体卡�
 - 媒体元数据由 `mediaKey`（trackId、title、caption、duration、source、isAiGenerated）去重。`MediaItem` 含 `id=trackId`、`album=Midnight FM`、`title`、`artist`（`Midnight FM · On Air` 或 `Midnight FM · Backup`）、`duration`、`caption` 与 `isLive: true`。无 track 时若存在旧 item 则清空，冷启动不主动发 null。
 - 封面没有服务端字段：封面位是内置 3 张策划图片（`assets/images/media_art_{lamp,city,forest}.jpg`），`selectMediaArtName(trackId)` 按 id 稳定散列选取。`artUri` 通过 `path_provider.getTemporaryDirectory()` 写到 app 临时目录的 `midnight_fm_<art>.jpg` 再以 `file://` 提供（Android audio_service 不接受 `android.resource`）；asset 字节只加载一次并按长度复用，晚到的加载只在该 mediaKey 仍是当前曲目时补写 artUri。这是封面位复用，不是歌曲真实封面。
 
-Android 侧在 `AndroidManifest.xml` 注册 `audio_service` 的 `AudioService`（`foregroundServiceType=mediaPlayback`）与 `MediaButtonReceiver`，运行时由 audio_service 创建 `MediaSession`；`AudioService.init` 在 `main.dart` 中设置通知渠道 `com.midnightfm.ai_radio.playback`、`androidNotificationOngoing: true`、`androidStopForegroundOnPause: true`。audio_service 按 handler 的 playing intent 进入 / 退出前台服务并持有 wake lock。**媒体键路由的系统前提**是应用拥有已 started 的 `AudioTrack`：Android 用 `AudioPlaybackConfiguration` 的 active 状态选择 media button session。当前 just_audio / Media3 路径在 Pixel 8 / Android 17 的 `dumpsys` 中已出现 `state:started` 的 AudioTrack、指向本应用的 Media button session、`isForeground=true` 与 PARTIAL_WAKE_LOCK；暂停与 sleep 到期会变为 paused 并释放 FGS / wake lock。Unit fake 无法证明这条系统链路，只能由真机验证。
+Android 侧在 `AndroidManifest.xml` 注册 `audio_service` 的 `AudioService`（`foregroundServiceType=mediaPlayback`）与 `MediaButtonReceiver`，运行时由 audio_service 创建 `MediaSession`；`AudioService.init` 在 `main.dart` 中设置通知渠道 `org.lodejs.radio.playback`、`androidNotificationOngoing: true`、`androidStopForegroundOnPause: true`。audio_service 按 handler 的 playing intent 进入 / 退出前台服务并持有 wake lock。**媒体键路由的系统前提**是应用拥有已 started 的 `AudioTrack`：Android 用 `AudioPlaybackConfiguration` 的 active 状态选择 media button session。当前 just_audio / Media3 路径在 Pixel 8 / Android 17 的 `dumpsys` 中已出现 `state:started` 的 AudioTrack、指向本应用的 Media button session、`isForeground=true` 与 PARTIAL_WAKE_LOCK；暂停与 sleep 到期会变为 paused 并释放 FGS / wake lock。Unit fake 无法证明这条系统链路，只能由真机验证。
 
 ### 5.3 平台声明与权限
 
-- Android：使用 `INTERNET`、`MODIFY_AUDIO_SETTINGS`、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`。`RECORD_AUDIO` 通过 manifest merger 的 `tools:node="remove"` 移除（依赖仍可能带进来）；lean-launch 版本没有麦克风权限、没有录音路径。`network_security_config.xml` 的 base 禁止明文，仅 `localhost` / `127.0.0.1` / `10.0.2.2` 例外；其余 host 必须 HTTPS。
-- iOS：`Info.plist` 带 `UIBackgroundModes: audio`，没有 `NSMicrophoneUsageDescription`；`NSAppTransportSecurity.NSAllowsLocalNetworking = true` 只服务本地开发。`Podfile` 与 Xcode 工程最低为 iOS 15.0。
-- release 构建默认只使用 HTTPS bootstrap / api / cdn / web origin；debug 默认指向开发者本机的本地服务。明文 localhost 例外只用于 debug 开发。
+- Android：使用 `INTERNET`、`MODIFY_AUDIO_SETTINGS`、`WAKE_LOCK`、`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_MEDIA_PLAYBACK`。`RECORD_AUDIO` 通过 manifest merger 的 `tools:node="remove"` 移除（依赖仍可能带进来）；lean-launch 版本没有麦克风权限、没有录音路径。`src/main` 的网络安全配置只允许 HTTPS，`localhost` / `127.0.0.1` / `10.0.2.2` 明文例外只存在于 `src/debug` 资源；release/profile 不包含该例外。
+- iOS：`Info.plist` 带 `UIBackgroundModes: audio`，没有 `NSMicrophoneUsageDescription`。主 `Info.plist` 仍保留本地开发所需的 `NSAppTransportSecurity.NSAllowsLocalNetworking = true`，当前未按 build configuration 拆分；release 的 bootstrap / API / CDN HTTPS 约束由 `LaunchEnvironment` 与 `requireHttps` 校验保证。`Podfile` 与 Xcode 工程最低为 iOS 15.0。
+- release 构建默认只使用 HTTPS bootstrap / api / cdn / web origin；debug 默认指向开发者本机的本地服务。
 
 ## 6. 启动、flags 与发布门禁
 

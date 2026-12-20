@@ -32,23 +32,61 @@ export const BOOTSTRAP_TIMEOUT_MS = 2500;
 /** The release this Web client implements; min_supported_version above it gates the app. */
 export const WEB_CLIENT_VERSION = '1.0.0';
 
-/** Same shape as the production /bootstrap.json; used when network and cache are unavailable. */
-export const BUILTIN_BOOTSTRAP: BootstrapConfig = {
-  schema_version: 1,
-  api_origin: 'https://radio-api.lodejs.org',
-  cdn_origin: 'https://radio-cdn.lodejs.org',
-  web_origin: 'https://radio.lodejs.org',
-  legal: {
-    privacy_url: 'https://radio.lodejs.org/privacy',
-    terms_url: 'https://radio.lodejs.org/terms',
-    support_email: 'radio-support@lodejs.org',
-  },
-  min_supported_version: '1.0.0',
-  latest_version: '1.0.0',
-  maintenance: { enabled: false, message: '' },
-  fallback_playlist_url: 'https://radio-cdn.lodejs.org/manifests/fallback.json',
-  updated_at: '2026-12-19T00:00:00Z',
-};
+declare const __LAUNCH_BUILTIN_BOOTSTRAP__: unknown;
+
+/**
+ * Derive a usable builtin bootstrap from the origin actually serving this page.
+ * Loopback development assumes the local API/CDN on :3300; any other origin stays
+ * same-origin. Production domains are injected by Vite from the build environment.
+ */
+export function deriveBuiltinBootstrap(runtimeOrigin: string): BootstrapConfig {
+  let origin: URL;
+  try {
+    origin = new URL(runtimeOrigin);
+  } catch {
+    origin = new URL('http://127.0.0.1:3320');
+  }
+  const loopback = isLoopbackHost(origin.hostname);
+  const host = origin.hostname === '::1' ? '[::1]' : origin.hostname;
+  const apiOrigin = loopback ? `${origin.protocol}//${host}:3300` : origin.origin;
+  const cdnOrigin = apiOrigin;
+  const webOrigin = origin.origin;
+  return {
+    schema_version: 1,
+    api_origin: apiOrigin,
+    cdn_origin: cdnOrigin,
+    web_origin: webOrigin,
+    legal: {
+      privacy_url: `${webOrigin}/privacy`,
+      terms_url: `${webOrigin}/terms`,
+      support_email: 'radio-support@lodejs.org',
+    },
+    min_supported_version: '1.0.0',
+    latest_version: '1.0.0',
+    maintenance: { enabled: false, message: '' },
+    fallback_playlist_url: `${apiOrigin}/manifests/fallback.json`,
+    updated_at: '2026-12-19T00:00:00Z',
+  };
+}
+
+/** Environment-derived fallback (Vite injects dev origins on serve and env origins on build). */
+export function builtinBootstrap(runtimeOrigin?: string): BootstrapConfig {
+  try {
+    if (typeof __LAUNCH_BUILTIN_BOOTSTRAP__ !== 'undefined') {
+      const injected = parseBootstrap(__LAUNCH_BUILTIN_BOOTSTRAP__);
+      if (injected) return injected;
+    }
+  } catch {
+    // Fall through to runtime-origin derivation when no build-time value exists.
+  }
+  const current = runtimeOrigin ?? (typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'http://127.0.0.1:3320');
+  return deriveBuiltinBootstrap(current);
+}
+
+/** Canonical same-origin example for tests and consumers that need a valid bootstrap shape. */
+export const BUILTIN_BOOTSTRAP: BootstrapConfig = deriveBuiltinBootstrap('https://radio.lodejs.org');
 
 export type BootstrapSource = 'network' | 'cache' | 'builtin';
 
@@ -82,12 +120,12 @@ export function isTrustedOrigin(value: unknown): value is string {
   }
 }
 
-function isUrl(value: unknown, allowLoopbackHttp = true): value is string {
+function isUrl(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0) return false;
   try {
     const url = new URL(value);
     if (url.protocol === 'https:') return true;
-    if (url.protocol === 'http:') return allowLoopbackHttp;
+    if (url.protocol === 'http:') return isLoopbackHost(url.hostname);
     return false;
   } catch {
     return false;
@@ -199,6 +237,8 @@ export interface LoadBootstrapOptions {
   storage?: StorageLike | null;
   timeoutMs?: number;
   url?: string;
+  /** Override the environment-derived builtin used after network and cache fail. */
+  builtin?: BootstrapConfig;
 }
 
 /**
@@ -228,7 +268,7 @@ export async function loadBootstrap(options: LoadBootstrapOptions = {}): Promise
   const cached = readCachedBootstrap(storage);
   if (cached) return { config: cached, source: 'cache' };
 
-  return { config: BUILTIN_BOOTSTRAP, source: 'builtin' };
+  return { config: options.builtin ?? builtinBootstrap(), source: 'builtin' };
 }
 
 export function privacyLink(config: BootstrapConfig): string {

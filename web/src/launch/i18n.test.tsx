@@ -142,8 +142,6 @@ const SMOKE = {
     Language: '[ar] Language',
     'Start listening': '[ar] Start listening',
     'Request a song': '[ar] Request a song',
-    'More options': '[ar] More options',
-    'Fewer options': '[ar] Fewer options',
     'Live progress': '[ar] Live progress',
     'Your song is in the studio.': '[ar] Your song is in the studio.',
     "We'll add it to the show as soon as it's ready.": '[ar] Will add when ready.',
@@ -396,8 +394,7 @@ describe('locale switching inside the live request flow', () => {
     await act(async () => { el<HTMLButtonElement>('[data-testid="request-open"]').click(); });
     await waitFor(() => container.querySelector('[data-testid="request-drawer"]') !== null);
     expect(el('#request-drawer-title').textContent).toBe('Request a song');
-    await act(async () => { el<HTMLButtonElement>('[data-testid="request-more"]').click(); });
-    expect(el('[data-testid="request-more"]').textContent).toContain('Fewer options');
+    expect(container.querySelector('[data-testid="request-more"]')).toBeNull();
 
     await act(async () => { setTextarea('[data-testid="request-prompt"]', 'A quiet test'); });
     await act(async () => { el<HTMLButtonElement>('[data-testid="request-submit"]').click(); });
@@ -411,7 +408,6 @@ describe('locale switching inside the live request flow', () => {
     expect(document.documentElement.lang).toBe('ar');
     expect(document.documentElement.dir).toBe('rtl');
     expect(el('#request-drawer-title').textContent).toBe('[ar] Request a song');
-    expect(el('[data-testid="request-more"]').textContent).toContain('[ar] Fewer options');
     expect(el('[data-testid="request-result-title"]').textContent).toBe('[ar] Your song is in the studio.');
     expect(el('[data-testid="request-result-description"]').textContent).toBe('[ar] Will add when ready.');
     expect(el('[data-testid="request-result-eta"]').textContent).toBe('[ar] 2 / [ar] 45 sec');

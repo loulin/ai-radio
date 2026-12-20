@@ -16,7 +16,7 @@ import { NightAtmosphere } from '../components/NightAtmosphere';
 import { SignalWave } from '../components/SignalWave';
 import { DEFAULT_LAUNCH_CONFIG, type FlagsSnapshot } from './flags';
 import { GuestSession } from './session';
-import { useTimelinePlayer, type SleepTimerMinutes } from './useTimelinePlayer';
+import { useTimelinePlayer, type PlayerState, type SleepTimerMinutes } from './useTimelinePlayer';
 import { legalHref, type BootstrapConfig, type BootstrapSource } from './bootstrap';
 import { useI18n } from './i18n';
 import { LaunchFooter } from './Footer';
@@ -36,6 +36,20 @@ const SLEEP_OPTIONS: readonly SleepTimerMinutes[] = [15, 30, 60];
 /** Count a track as recently played only after this much real playback. */
 export const RECENT_PLAY_THRESHOLD_MS = 3000;
 const SHARE_NOTE_MS = 6000;
+
+export type LaunchStatusKey = 'live' | 'backup' | 'paused' | 'tuning' | 'buffering' | 'offair';
+
+/** Status badge is derived from the complete player state, never guessed from source alone. */
+export function deriveLaunchStatus(state: PlayerState): { key: LaunchStatusKey; label: string } {
+  if (state.phase === 'error' || state.error) return { key: 'offair', label: 'Off air' };
+  if (!state.playing && (state.phase === 'paused' || state.blocked)) return { key: 'paused', label: 'Paused' };
+  if (!state.track || state.source === null) return { key: 'tuning', label: 'Tuning in…' };
+  if (state.phase === 'idle' || state.phase === 'loading') return { key: 'tuning', label: 'Tuning in…' };
+  if (state.phase === 'buffering') return { key: 'buffering', label: 'Buffering…' };
+  if (state.source === 'fallback') return { key: 'backup', label: 'Backup playlist' };
+  if (state.phase === 'playing' && state.playing) return { key: 'live', label: 'Live' };
+  return { key: 'paused', label: 'Paused' };
+}
 
 interface RadioRoomProps {
   config: BootstrapConfig;
@@ -250,9 +264,9 @@ export function RadioRoom({
     ? t('{time} of {total}, live progress', { time: elapsed, total: durationLabel })
     : t('Live progress unavailable');
 
-  const userPaused = !state.playing && state.phase === 'paused';
-  const statusKey: 'paused' | 'backup' | 'live' = userPaused ? 'paused' : state.source === 'fallback' ? 'backup' : 'live';
-  const statusLabel = statusKey === 'paused' ? t('Paused') : statusKey === 'backup' ? t('Backup playlist') : t('Live');
+  const status = deriveLaunchStatus(state);
+  const statusKey = status.key;
+  const statusLabel = t(status.label);
   const liked = track ? localLibrary.isFavourite(track.id) : false;
   const showLanding = !entered && shareTrackParam !== null;
   const isOnAirNow = state.source === 'live' && track !== null && track.id === shareTrackParam;
@@ -318,7 +332,7 @@ export function RadioRoom({
     <main className="launch-main launch-onair" data-testid="on-air">
       <div className="launch-onair__inner">
         <div className="launch-onair__topline">
-          <span className={`onair__kicker${state.playing ? ' is-live' : ''}`} data-testid="onair-kicker">
+          <span className={`onair__kicker${statusKey === 'live' ? ' is-live' : ''}`} data-testid="onair-kicker">
             <span className="onair__kicker-dot" aria-hidden="true" />
             {t('ON AIR')}
           </span>
@@ -594,7 +608,6 @@ export function RadioRoom({
       {showLanding ? (
         <TrackLanding
           apiOrigin={config.api_origin}
-          session={session}
           rawTrackId={shareTrackParam ?? ''}
           onAirNow={isOnAirNow}
           timelineKnown={state.source !== null}
@@ -623,6 +636,7 @@ export function RadioRoom({
         <LibraryDrawer
           apiOrigin={config.api_origin}
           reportEnabled={showReport}
+          requestEnabled={showRequest}
           session={session}
           localLibrary={localLibrary}
           onClose={closeDrawer}

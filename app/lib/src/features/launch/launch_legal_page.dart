@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/launch/launch_bootstrap.dart';
 import '../../design_system/design_system.dart';
 import '../../i18n/app_localizations.dart';
 import 'launch_keys.dart';
 
 enum LaunchLegalDocument { privacy, terms }
 
-const String launchSupportEmailFallback = 'radio-support@lodejs.org';
+const String launchSupportEmailFallback = launchDefaultSupportEmail;
 
 class LaunchLegalSection {
   const LaunchLegalSection(this.heading, this.body);

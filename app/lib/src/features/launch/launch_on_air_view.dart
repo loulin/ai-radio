@@ -202,6 +202,9 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                         Semantics(
                           button: true,
                           label: l10n.t('Share track'),
+                          onTap: _sharing
+                              ? null
+                              : () => unawaited(_shareCurrent(state)),
                           child: ExcludeSemantics(
                             child: IconButton(
                               key: LaunchKeys.onAirShareButton,
@@ -256,11 +259,10 @@ class _LaunchOnAirViewState extends ConsumerState<LaunchOnAirView> {
                   key: LaunchKeys.onAirProgressBar,
                   container: true,
                   label: l10n.t('Live progress'),
-                  value:
-                      l10n.t('{position} of {duration}', <String, Object?>{
-                        'position': formatTimelineTime(displayedPosition),
-                        'duration': formatTimelineTime(duration),
-                      }),
+                  value: l10n.t('{position} of {duration}', <String, Object?>{
+                    'position': formatTimelineTime(displayedPosition),
+                    'duration': formatTimelineTime(duration),
+                  }),
                   child: ExcludeSemantics(
                     child: SizedBox(
                       height: 4,
@@ -527,9 +529,7 @@ String _statusLabel(AppLocalizations l10n, TimelineState state) {
     case TimelinePhase.buffering:
       return l10n.t('Tuning in…');
     case TimelinePhase.playing:
-      return state.isFallback
-          ? l10n.t('Backup playlist')
-          : l10n.t('Live');
+      return state.isFallback ? l10n.t('Backup playlist') : l10n.t('Live');
     case TimelinePhase.fallback:
       return l10n.t('Backup playlist');
     case TimelinePhase.reconnecting:
@@ -565,10 +565,9 @@ class _StatusLine extends StatelessWidget {
           size: 7,
           color: color,
           animate: livePlaying,
-          semanticLabel: l10n.t(
-            'Station status: {status}',
-            <String, Object?>{'status': label},
-          ),
+          semanticLabel: l10n.t('Station status: {status}', <String, Object?>{
+            'status': label,
+          }),
         ),
         const SizedBox(width: 8),
         AnimatedSwitcher(
@@ -625,9 +624,7 @@ class _ControlsRow extends StatelessWidget {
           isPlaying: state.isPlaying,
           isLoading: state.isBusy,
           size: 68,
-          semanticLabel: state.isPlaying
-              ? l10n.t('Pause')
-              : l10n.t('Play'),
+          semanticLabel: state.isPlaying ? l10n.t('Pause') : l10n.t('Play'),
           onPressed: state.isBusy
               ? null
               : () => unawaited(controller.togglePlayPause()),
@@ -727,6 +724,7 @@ class _OnAirMenuItem extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
@@ -772,6 +770,7 @@ class _MuteButton extends StatelessWidget {
     return Semantics(
       button: true,
       label: state.isMuted ? l10n.t('Unmute audio') : l10n.t('Mute audio'),
+      onTap: () => unawaited(controller.toggleMute()),
       child: ExcludeSemantics(
         child: Material(
           color: palette.raised.withValues(alpha: 0.55),
@@ -815,6 +814,7 @@ class _FooterLegalLink extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,

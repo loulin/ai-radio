@@ -403,7 +403,7 @@ void main() {
         ..minSupportedVersion = '1.2.0'
         ..latestVersion = '1.2.0'
         ..androidStoreUrl =
-            'https://play.google.com/store/apps/details?id=com.midnightfm.ai_radio';
+            'https://play.google.com/store/apps/details?id=org.lodejs.radio';
       final LaunchTestHarness h = await pumpLaunchApp(tester, backend: backend);
       await pumpUntilFound(tester, find.byKey(LaunchKeys.updateGate));
       await pumpUntilFound(tester, find.byKey(LaunchKeys.updateStoreButton));
@@ -411,7 +411,7 @@ void main() {
       await pumpFor(tester, const Duration(milliseconds: 100));
       expect(
         h.linkLauncher.uris.single.toString(),
-        'https://play.google.com/store/apps/details?id=com.midnightfm.ai_radio',
+        'https://play.google.com/store/apps/details?id=org.lodejs.radio',
       );
     });
 

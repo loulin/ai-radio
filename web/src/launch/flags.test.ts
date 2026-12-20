@@ -45,7 +45,7 @@ function baseFlags(overrides: Record<string, unknown> = {}): Record<string, unkn
   return {
     ...DEFAULT_LAUNCH_CONFIG.flags,
     live_song_generation: { ...DEFAULT_LAUNCH_CONFIG.flags.live_song_generation },
-    text_song_request: { enabled: true, mode: 'library_match', max_per_token_per_day: 5 },
+    text_song_request: { enabled: true, mode: 'library_match' },
     ...overrides,
   };
 }
@@ -103,7 +103,8 @@ describe('parseLaunchConfig', () => {
     expect(parsed?.maintenance).toEqual({ enabled: true, message: 'Back at dawn.' });
     expect(parsed?.release).toEqual({ min_supported_version: '1.2.0', latest_version: '1.5.0', ios_store_url: null, android_store_url: null });
     expect(parsed?.model_provider).toBe('ace_music_v1_flash');
-    expect(parsed?.flags.text_song_request.max_per_token_per_day).toBe(5);
+    expect(parsed?.flags.text_song_request).toEqual({ enabled: true, mode: 'library_match' });
+    expect(parsed?.flags.live_song_generation.max_per_token_per_day).toBe(1);
   });
 
   it('tolerates an older server without maintenance, release, ttl or ETag', () => {
@@ -128,7 +129,8 @@ describe('parseLaunchConfig', () => {
     expect(parsed?.flags.live_song_generation.enabled).toBe(false);
     expect(parsed?.flags.voice_call_in.enabled).toBe(false);
     expect(parsed?.flags.private_room.enabled).toBe(false);
-    expect(parsed?.flags.text_song_request.max_per_token_per_day).toBe(5);
+    expect(parsed?.flags.text_song_request).toEqual({ enabled: true, mode: 'library_match' });
+    expect(parsed?.flags.live_song_generation.max_per_token_per_day).toBe(1);
     expect(parsed?.flags.report_button.enabled).toBe(true);
   });
 

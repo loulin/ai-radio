@@ -31,7 +31,9 @@ class LaunchLanguageSheet extends ConsumerWidget {
     final RadioPalette palette = context.radioPalette;
     final AppLocalizations l10n = AppLocalizations.of(context);
     final Locale currentLocale = ref.watch(
-      appLocaleControllerProvider.select((AppLocaleState state) => state.locale),
+      appLocaleControllerProvider.select(
+        (AppLocaleState state) => state.locale,
+      ),
     );
     return Container(
       key: LaunchKeys.languageSheet,
@@ -143,6 +145,7 @@ class _LanguageOptionRow extends StatelessWidget {
       button: true,
       selected: selected,
       label: option.nativeName,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
@@ -164,7 +167,9 @@ class _LanguageOptionRow extends StatelessWidget {
                       option.nativeName,
                       style: RadioTypography.body.copyWith(
                         color: palette.text,
-                        fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
+                        fontWeight: selected
+                            ? FontWeight.w500
+                            : FontWeight.w400,
                       ),
                     ),
                   ),

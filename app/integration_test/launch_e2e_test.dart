@@ -1,10 +1,12 @@
 import 'package:ai_radio/src/app/launch_radio_app.dart';
 import 'package:ai_radio/src/core/launch/timeline_controller.dart';
 import 'package:ai_radio/src/features/launch/launch_keys.dart';
+import 'package:ai_radio/src/i18n/locale_controller.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Lean-launch E2E against the real local stack (API :3300, bootstrap :3320).
 ///
@@ -18,6 +20,11 @@ void main() {
   testWidgets(
     'lean launch E2E: live playback, request, library, report, minimal settings',
     (WidgetTester tester) async {
+      // This flow asserts the English source copy. Pin the persisted locale so
+      // a non-English device or a previous manual run cannot change the UI out
+      // from under those assertions.
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      await prefs.setString(launchLocalePreferenceKey, 'en');
       final ProviderContainer container = ProviderContainer();
 
       await tester.pumpWidget(
@@ -106,10 +113,7 @@ void main() {
       expect(state.trackId, isNotNull);
       expect(state.title, isNotEmpty);
       expect(_textOf(tester, LaunchKeys.onAirStatusLabel), 'Live');
-      expect(
-        _textOf(tester, LaunchKeys.onAirAiNote),
-        'AI-generated music',
-      );
+      expect(_textOf(tester, LaunchKeys.onAirAiNote), 'AI-generated music');
       _expectNoOpsText(tester, surface: 'On Air');
       final String titleLabel = _textOf(tester, LaunchKeys.onAirTrackTitle);
       expect(titleLabel, state.title);

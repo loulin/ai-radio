@@ -110,6 +110,7 @@ class LineIconButton extends StatelessWidget {
       button: true,
       enabled: onPressed != null,
       label: accessibleLabel,
+      onTap: onPressed,
       toggled: isToggle ? active : null,
       selected: !isToggle && active ? true : null,
       child: Tooltip(

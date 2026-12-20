@@ -30,6 +30,15 @@ tmp/
 **/test-report*.md
 **/docs/assets/acceptance-*.png
 
+# Fastlane generated artifacts (may contain local workspace paths)
+app/ios/fastlane/report.xml
+app/ios/fastlane/Preview.html
+app/ios/fastlane/README.md
+app/ios/fastlane/screenshots/
+app/ios/fastlane/test_output/
+app/ios/build/
+app/ios/vendor/
+
 # OS & Editors
 .DS_Store
 *.swp

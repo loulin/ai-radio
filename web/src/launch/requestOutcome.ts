@@ -97,7 +97,7 @@ export function describeRequestOutcome(
   const failedDescription = t("We couldn't finish making that song. Try sending it again, or try a different idea.");
 
   if (response.outcome === 'queued') {
-    if (status === 'scheduled') {
+    if (status === 'scheduled' || status === 'completed') {
       const description = position !== null && position > 1
         ? t("It's #{position} in line for the show.", { position })
         : t('It will play after the current song.');
@@ -244,5 +244,6 @@ export function shouldPollRequest(response: SongRequestResponse | null | undefin
   const id = response.request_id ?? response.request?.id ?? null;
   if (!id) return false;
   const status = response.request?.status ?? null;
-  return status !== 'scheduled' && status !== 'failed';
+  // Bounded polling has its own attempt counter in RequestDrawer; every terminal status stops here.
+  return status !== 'scheduled' && status !== 'completed' && status !== 'failed';
 }

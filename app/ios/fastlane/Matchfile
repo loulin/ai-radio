@@ -1,0 +1,25 @@
+# Fastlane Match configuration for Midnight FM (org.lodejs.radio).
+# All repository and team settings are injected at runtime via environment variables.
+match_git_url = ENV["MATCH_GIT_URL"]
+UI.user_error!("Missing MATCH_GIT_URL environment variable") if match_git_url.to_s.strip.empty?
+git_url(match_git_url)
+
+storage_mode("git")
+clone_branch_directly(true)
+type("appstore")
+
+app_identifier(["org.lodejs.radio"])
+
+team_id_value = ENV["TEAM_ID"]
+UI.user_error!("Missing TEAM_ID environment variable") if team_id_value.to_s.strip.empty?
+team_id(team_id_value)
+
+api_key_path = ENV["ASC_KEY_PATH"]
+if ENV["ASC_KEY_ID"] && ENV["ASC_ISSUER_ID"] && api_key_path && File.exist?(api_key_path)
+  api_key({
+    key_id: ENV["ASC_KEY_ID"],
+    issuer_id: ENV["ASC_ISSUER_ID"],
+    filepath: api_key_path,
+    in_house: false
+  })
+end

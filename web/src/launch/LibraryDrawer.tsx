@@ -41,6 +41,8 @@ type RequestFeedback =
 interface LibraryDrawerProps {
   apiOrigin: string;
   reportEnabled: boolean;
+  /** text_song_request.enabled; when false, every row Request control stays disabled. */
+  requestEnabled?: boolean;
   session: GuestSession;
   localLibrary: LocalLibraryApi;
   onClose: () => void;
@@ -55,6 +57,7 @@ interface TrackRowProps {
   busy: boolean;
   feedback: RequestFeedback | undefined;
   reportEnabled: boolean;
+  requestEnabled: boolean;
   menuOpen: boolean;
   onToggleMenu: () => void;
   onToggleFavourite: (item: RowTrack) => void;
@@ -70,6 +73,7 @@ function TrackRow({
   busy,
   feedback,
   reportEnabled,
+  requestEnabled,
   menuOpen,
   onToggleMenu,
   onToggleFavourite,
@@ -126,7 +130,7 @@ function TrackRow({
           type="button"
           className="launch-library-item__request"
           onClick={() => onRequest(item)}
-          disabled={busy}
+          disabled={busy || !requestEnabled}
           aria-busy={busy || undefined}
           data-testid={`${testIdPrefix}-request-${item.id}`}
         >
@@ -192,6 +196,7 @@ function countLabel(loaded: number, total: number, query: string, t: Translate):
 export function LibraryDrawer({
   apiOrigin,
   reportEnabled,
+  requestEnabled = true,
   session,
   localLibrary,
   onClose,
@@ -349,6 +354,7 @@ export function LibraryDrawer({
       busy={busyIds.includes(item.id)}
       feedback={feedback[item.id]}
       reportEnabled={reportEnabled}
+      requestEnabled={requestEnabled}
       menuOpen={openMenuId === item.id}
       onToggleMenu={() => setOpenMenuId((current) => (current === item.id ? null : item.id))}
       onToggleFavourite={(row) => toggleFavourite(row)}

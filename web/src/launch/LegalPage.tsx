@@ -46,7 +46,7 @@ function PrivacyContent({ config }: { config: BootstrapConfig }) {
         <p className="launch-legal__glance-title">At a glance</p>
         <ul>
           <li>No account needed · No name or email required. Listening does not require a sign-in.</li>
-          <li>We store the text of the song requests you choose to send.</li>
+          <li>We store the song-request prompt or library track identifier you choose to send.</li>
           <li>A guest pass kept in a cookie, and a keyed hash of your IP address, are used to enforce daily limits.</li>
           <li>Voice call-in is not offered in this release. The app does not request microphone access.</li>
           <li>Music, any vocals and lyrics on Midnight FM are made with AI, and the station tells you so. All vocals are synthetic; there are no live human hosts or live callers.</li>
@@ -56,8 +56,8 @@ function PrivacyContent({ config }: { config: BootstrapConfig }) {
       <Section id="privacy-collect" heading="1. What we collect">
         <h3>Song requests</h3>
         <p>
-          When you send a request we store the prompt text and any optional fields you fill in (such as a style or voice, language or length),
-          together with the request outcome (a library pick, a new song in the studio, or no match), its status and timestamps.
+          When you send a text request we store the prompt text. When you request a track from the library we store its track identifier
+          instead. We also store the request outcome (a library pick, a new song in the studio, or no match), its status and timestamps.
           Please do not put personal information into a prompt: song requests may become a track that is broadcast publicly.
         </p>
         <h3>Guest pass cookie</h3>

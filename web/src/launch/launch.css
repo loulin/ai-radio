@@ -8,7 +8,9 @@
   isolation: isolate;
   display: flex;
   flex-direction: column;
+  min-height: 100vh;
   min-height: 100svh;
+  min-height: 100dvh;
   overflow-x: hidden;
   background: var(--night);
   color: var(--ivory);
@@ -358,6 +360,9 @@ a.launch-wordmark { cursor: pointer; }
 .launch-status--backup .launch-status__dot { opacity: 1; background: var(--copper); }
 .launch-status--paused { color: rgba(233, 225, 211, 0.5); }
 .launch-status--paused .launch-status__dot { opacity: 0.55; }
+.launch-status--tuning, .launch-status--buffering { color: rgba(233, 225, 211, 0.5); }
+.launch-status--offair { color: #e2b99f; }
+.launch-status--offair .launch-status__dot { opacity: 1; background: var(--copper); }
 
 .launch-track-title {
   width: 100%;
@@ -2127,4 +2132,43 @@ html[dir='rtl'] .launch-room .night-drawer {
   border-radius: 22px 0 0 22px;
   box-shadow: -30px 0 90px rgba(0, 0, 0, 0.42);
   animation-name: drawer-in-rtl;
+}
+
+/* ---------- Mobile safe areas (viewport-fit=cover) ---------- */
+.launch-masthead {
+  padding-top: max(clamp(24px, 3.2vw, 40px), env(safe-area-inset-top, 0px));
+  padding-left: max(var(--page-x), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--page-x), env(safe-area-inset-right, 0px));
+}
+.launch-footer {
+  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+  padding-left: max(var(--page-x), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--page-x), env(safe-area-inset-right, 0px));
+}
+.launch-room .night-drawer {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+.launch-dialog-layer {
+  padding: max(18px, env(safe-area-inset-top, 0px)) max(18px, env(safe-area-inset-right, 0px))
+    max(18px, env(safe-area-inset-bottom, 0px)) max(18px, env(safe-area-inset-left, 0px));
+}
+@media (max-width: 760px) {
+  .launch-masthead { padding-top: max(20px, env(safe-area-inset-top, 0px)); }
+  .launch-onair { padding-bottom: max(10px, env(safe-area-inset-bottom, 0px)); }
+  .launch-footer { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .launch-dialog-layer {
+    padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px))
+      max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+}
+@media (max-width: 390px) {
+  .launch-masthead { padding-top: max(18px, env(safe-area-inset-top, 0px)); }
+}
+
+/* Arabic is cursive: wide tracking breaks letter joining. Cover every launch surface, not just the legacy room. */
+html[lang='ar'] :is(.launch-room, .launch-gate, .launch-legal, .launch-splash) :not(.wordmark, .wordmark *, .launch-legal__document, .launch-legal__document *) {
+  letter-spacing: 0.01em !important;
 }

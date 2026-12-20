@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { LaunchConfigService } from './launch-config.service';
+import { isLegacyRoomApiEnabled } from '../../common/legacy-runtime';
 
 /**
  * Legacy room/private-room write endpoints are closed by default so song
@@ -22,7 +23,7 @@ export class LegacyRoomWriteGuard implements CanActivate {
     const method = req.method.toUpperCase();
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
 
-    if ((process.env.AI_RADIO_LEGACY_ROOM_API_ENABLED ?? '').trim().toLowerCase() !== 'true') {
+    if (!isLegacyRoomApiEnabled()) {
       throw new GoneException({
         code: 'LEGACY_API_DISABLED',
         message: 'Legacy room API is disabled. Use the launch API (/v1/requests).',

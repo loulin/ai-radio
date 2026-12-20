@@ -1,10 +1,37 @@
+jest.mock('@nestjs/common', () => {
+  class HttpException extends Error {
+    constructor(private readonly exceptionResponse: unknown, private readonly status: number) {
+      super('HttpException');
+    }
+    getStatus(): number {
+      return this.status;
+    }
+    getResponse(): unknown {
+      return this.exceptionResponse;
+    }
+  }
+  class UnauthorizedException extends HttpException {
+    constructor(response: unknown) {
+      super(response, 401);
+    }
+  }
+  class UnprocessableEntityException extends HttpException {
+    constructor(response: unknown) {
+      super(response, 422);
+    }
+  }
+  const Injectable = () => (target: unknown) => target;
+  return { HttpException, UnauthorizedException, UnprocessableEntityException, Injectable };
+});
 import {
   GUEST_TOKEN_COOKIE,
   GUEST_TOKEN_TTL_SEC,
   buildSessionCookie,
   createGuestToken,
   extractGuestToken,
+  getGuestTokenSecret,
   hashClientIp,
+  isSecureRequest,
   normalizeClientIp,
   parseCookieHeader,
   signGuestToken,
@@ -12,6 +39,7 @@ import {
   verifyGuestToken,
   type GuestTokenPayload,
 } from './guest-token';
+import { GuestAuthService } from './guest-auth.service';
 
 const SECRET = 'unit-test-secret';
 const NOW_MS = 1_766_113_902_000;
@@ -90,6 +118,30 @@ describe('guest tokens', () => {
     expect(plain).toContain('Max-Age=2592000');
     expect(plain).not.toContain('Secure');
     expect(buildSessionCookie('tok', { secure: true })).toContain('; Secure');
+    expect(isSecureRequest({ encrypted: true })).toBe(true);
+    expect(isSecureRequest({ encrypted: false })).toBe(false);
+    expect(isSecureRequest({} as { encrypted?: boolean })).toBe(false);
+  });
+
+  it('treats a malformed optional report credential as anonymous instead of returning 401', () => {
+    const auth = new GuestAuthService({} as never);
+    const reqWith = (cookie: string) =>
+      ({
+        header(name: string) {
+          if (name.toLowerCase() === 'cookie') return cookie;
+          return undefined;
+        },
+      }) as never;
+    expect(auth.optionalGuest(reqWith(`${GUEST_TOKEN_COOKIE}=not-a-valid-token`))).toEqual({
+      tokenId: null,
+    });
+    const valid = createGuestToken({ secret: getGuestTokenSecret(), nowMs: NOW_MS });
+    expect(auth.optionalGuest(reqWith(`${GUEST_TOKEN_COOKIE}=${valid.token}`), NOW_MS + 1000)).toEqual({
+      tokenId: valid.tokenId,
+    });
+    expect(
+      auth.optionalGuest(reqWith(`${GUEST_TOKEN_COOKIE}=${valid.token}`), NOW_MS + GUEST_TOKEN_TTL_SEC * 1000 + 1000),
+    ).toEqual({ tokenId: null });
   });
 
   it('hashes client IPs with a daily per-scope key and never stores the raw IP', () => {

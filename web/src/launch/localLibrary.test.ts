@@ -95,6 +95,17 @@ describe('local favourites and recent lists', () => {
     expect(capped.map((item) => item.id)).toEqual(['c']);
   });
 
+  it('never silently drops older liked songs at an arbitrary cap', () => {
+    let items: StoredTrack[] = [];
+    for (let index = 0; index < 250; index += 1) {
+      items = toggleFavouriteInList(items, track(`fav-${index}`));
+    }
+    expect(items).toHaveLength(250);
+    expect(items[0].id).toBe('fav-249');
+    expect(items[249].id).toBe('fav-0');
+    expect(loadStoredTracks({ getItem: () => JSON.stringify({ schema_version: 1, items }), setItem: () => {} }, FAVOURITES_STORAGE_KEY, FAVOURITES_LIMIT)).toHaveLength(250);
+  });
+
   it('records recent tracks newest first, deduplicated by id and capped at 20', () => {
     let items: StoredTrack[] = [];
     for (let index = 0; index < 25; index += 1) {

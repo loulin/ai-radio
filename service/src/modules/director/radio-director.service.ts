@@ -47,6 +47,7 @@ import { mapTrackToDto, TrackCatalogService } from '../catalog/track-catalog.ser
 import { MediaCommand, MediaWorkerClient } from './infrastructure/media-worker.client';
 import { RoomRealtimeGateway } from '../realtime/room-realtime.gateway';
 import { resolveRegenerateLyrics, resolveTrackCopy } from '../../common/track-copy';
+import { isLegacyAutoDjEnabled } from '../../common/legacy-runtime';
 
 export interface CreateSongRequestInput {
   roomSlug: string;
@@ -152,8 +153,10 @@ export class RadioDirectorService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
-    if (process.env.AUTOFILL_ENABLED === 'false') {
-      this.logger.log('Auto-DJ music generation is disabled via AUTOFILL_ENABLED=false');
+    if (!isLegacyAutoDjEnabled()) {
+      this.logger.log(
+        'Legacy Auto-DJ scheduler is disabled; set AI_RADIO_LEGACY_AUTODJ_ENABLED=true explicitly to opt in',
+      );
       return;
     }
     const configuredInterval = Number(process.env.AUTOFILL_INTERVAL_MS ?? 15000);

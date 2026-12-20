@@ -81,9 +81,24 @@ describe('request payload validation', () => {
   });
 
   it('validates reports', () => {
-    expect(parseReportPayload({ reason: 'copyright', details: '  copied melody ' })).toEqual({
+    expect(
+      parseReportPayload({
+        reason: 'copyright',
+        details: '  copied melody ',
+        track_id: 'c4f5ff70-d658-4d99-8680-64755fc5260b',
+      }),
+    ).toEqual({
       ok: true,
-      value: { trackId: null, requestId: null, reason: 'copyright', details: 'copied melody' },
+      value: {
+        trackId: 'c4f5ff70-d658-4d99-8680-64755fc5260b',
+        requestId: null,
+        reason: 'copyright',
+        details: 'copied melody',
+      },
+    });
+    expect(parseReportPayload({ reason: 'copyright', details: 'no target' })).toMatchObject({
+      ok: false,
+      code: 'INVALID_REPORT',
     });
     expect(parseReportPayload({ reason: 'other', track_id: 'c4f5ff70-d658-4d99-8680-64755fc5260b' }).ok).toBe(true);
     expect(parseReportPayload({ reason: 'unknown' }).ok).toBe(false);

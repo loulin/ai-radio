@@ -25,10 +25,12 @@ import {
   type LaunchFallbackTrack,
   type LaunchNowResponse,
   type LaunchTrackDto,
+  type LaunchUpcomingSegmentDto,
 } from './launch.types';
 
 const TIMELINE_LOOKAHEAD_SEGMENTS = 12;
 const TIMELINE_MIN_FUTURE_SEGMENTS = 6;
+const NOW_UPCOMING_LIMIT = 2;
 
 interface TrackDbRow {
   id: string;
@@ -90,7 +92,7 @@ interface ExistingSegmentRow {
 interface NowData {
   scheduleVersion: number;
   current: SegmentDbRow | null;
-  next: SegmentDbRow | null;
+  upcoming: SegmentDbRow[];
   futureCount: number;
 }
 
@@ -201,41 +203,46 @@ export class LaunchTimelineService {
               t.track_no, t.title, t.caption, t.duration_sec::float8 AS duration_sec
        FROM launch_schedule_segments s
        JOIN tracks t ON t.id = s.track_id
-       WHERE s.started_at_ms <= $1 AND s.ends_at_ms > $1
+       LEFT JOIN launch_track_takedowns k ON k.track_id = s.track_id
+       WHERE s.started_at_ms <= $1 AND s.ends_at_ms > $1 AND k.track_id IS NULL
        ORDER BY s.started_at_ms DESC
        LIMIT 1`,
       [nowMs],
     );
     const current = currentRes.rows[0] ?? null;
     if (!current) {
-      return { scheduleVersion, current: null, next: null, futureCount: 0 };
+      return { scheduleVersion, current: null, upcoming: [], futureCount: 0 };
     }
     const currentEnd = Number(current.ends_at_ms);
-    const nextRes = await client.query<SegmentDbRow>(
+    const upcomingRes = await client.query<SegmentDbRow>(
       `SELECT s.id, s.track_id, s.launch_upcoming_id, s.started_at_ms, s.ends_at_ms,
               s.duration_ms, s.schedule_version,
               t.track_no, t.title, t.caption, t.duration_sec::float8 AS duration_sec
        FROM launch_schedule_segments s
        JOIN tracks t ON t.id = s.track_id
-       WHERE s.started_at_ms >= $1
+       LEFT JOIN launch_track_takedowns k ON k.track_id = s.track_id
+       WHERE s.started_at_ms >= $1 AND k.track_id IS NULL
        ORDER BY s.started_at_ms ASC
-       LIMIT 1`,
-      [currentEnd],
+       LIMIT $2`,
+      [currentEnd, NOW_UPCOMING_LIMIT],
     );
     const futureRes = await client.query<{ count: number }>(
-      'SELECT count(*)::int AS count FROM launch_schedule_segments WHERE started_at_ms >= $1',
+      `SELECT count(*)::int AS count
+       FROM launch_schedule_segments s
+       LEFT JOIN launch_track_takedowns k ON k.track_id = s.track_id
+       WHERE s.started_at_ms >= $1 AND k.track_id IS NULL`,
       [currentEnd],
     );
     return {
       scheduleVersion,
       current,
-      next: nextRes.rows[0] ?? null,
+      upcoming: upcomingRes.rows,
       futureCount: Number(futureRes.rows[0]?.count ?? 0),
     };
   }
 
-  private async readNow(nowMs: number): Promise<NowData> {
-    return this.readNowWith(this.db.pool, nowMs);
+  private async readNowSnapshot(nowMs: number): Promise<NowData> {
+    return this.db.withReadSnapshot((client) => this.readNowWith(client, nowMs));
   }
 
   /**
@@ -366,10 +373,10 @@ export class LaunchTimelineService {
       });
     }
 
-    let data = await this.readNow(nowMs);
+    let data = await this.readNowSnapshot(nowMs);
     if (!data.current || data.futureCount < TIMELINE_MIN_FUTURE_SEGMENTS) {
       await this.reconcileForRead(nowMs);
-      data = await this.readNow(nowMs);
+      data = await this.readNowSnapshot(nowMs);
     }
     if (!data.current) {
       throw new ServiceUnavailableException({
@@ -385,7 +392,19 @@ export class LaunchTimelineService {
     const endsAtMs = Number(current.ends_at_ms);
     const durationMs = Number(current.duration_ms);
     const durationSec = Number(current.duration_sec);
-    const next = data.next;
+    const upcomingTracks: LaunchUpcomingSegmentDto[] = data.upcoming.map((seg) => ({
+      id: seg.track_id,
+      track_no: Number(seg.track_no),
+      title: seg.title,
+      caption: seg.caption,
+      duration_sec: Number(seg.duration_sec),
+      is_ai_generated: true,
+      audio_path: audioPathForTrack(seg.track_id, 'm4a'),
+      audio_path_opus: audioPathForTrack(seg.track_id, 'opus'),
+      started_at_ms: Number(seg.started_at_ms),
+      ends_at_ms: Number(seg.ends_at_ms),
+    }));
+    const next = upcomingTracks[0] ?? null;
     return {
       schema_version: 1,
       server_time_ms: nowMs,
@@ -403,8 +422,9 @@ export class LaunchTimelineService {
       started_at_ms: startedAtMs,
       offset_sec: computeOffsetSec(nowMs, startedAtMs, durationMs),
       ends_at_ms: endsAtMs,
-      next_track: next ? { id: next.track_id, title: next.title } : null,
-      next_track_id: next ? next.track_id : null,
+      next_track: next,
+      next_track_id: next ? next.id : null,
+      upcoming_tracks: upcomingTracks,
     };
   }
 
@@ -601,6 +621,14 @@ export class LaunchTimelineService {
           [params.trackId, params.reason ?? null],
         );
         await client.query('DELETE FROM launch_upcoming WHERE "track_id" = $1', [params.trackId]);
+        // End a taken-down current segment immediately. rescheduleFutureLocked
+        // then starts a new window at nowMs and bumps schedule_version because
+        // no segment is current anymore. Future-only changes keep current.
+        await client.query(
+          `DELETE FROM launch_schedule_segments
+           WHERE "track_id" = $1 AND "started_at_ms" <= $2 AND "ends_at_ms" > $2`,
+          [params.trackId, nowMs],
+        );
       } else {
         await client.query('DELETE FROM launch_track_takedowns WHERE "track_id" = $1', [
           params.trackId,
@@ -633,15 +661,24 @@ export class LaunchTimelineService {
   }
 
   async getFallbackManifest(nowMs: number = Date.now()): Promise<LaunchFallbackManifest> {
-    let data = await this.readNow(nowMs);
+    const data = await this.readNowSnapshot(nowMs);
     if (!data.current || data.futureCount < TIMELINE_MIN_FUTURE_SEGMENTS) {
       await this.reconcileForRead(nowMs);
-      data = await this.readNow(nowMs);
     }
-    const scheduleVersion = data.scheduleVersion;
-    const rotation = await this.loadRotation(this.db.pool);
+    return await this.db.withReadSnapshot((client) =>
+      this.buildFallbackManifest(client, nowMs),
+    );
+  }
+
+  private async buildFallbackManifest(
+    client: Queryable,
+    nowMs: number,
+  ): Promise<LaunchFallbackManifest> {
+    const consistentData = await this.readNowWith(client, nowMs);
+    const scheduleVersion = consistentData.scheduleVersion;
+    const rotation = await this.loadRotation(client);
     const rotationIds = rotation.map((track) => track.id);
-    if (!data.current) {
+    if (!consistentData.current) {
       const ids = buildFallbackCycle({
         currentTrackId: null,
         futureTrackIds: [],
@@ -661,20 +698,21 @@ export class LaunchTimelineService {
         tracks,
       };
     }
-    const current = data.current;
-    const futureRes = await this.db.query<SegmentDbRow>(
+    const current = consistentData.current;
+    const futureRes = await client.query<SegmentDbRow>(
       `SELECT s.id, s.track_id, s.launch_upcoming_id, s.started_at_ms, s.ends_at_ms,
               s.duration_ms, s.schedule_version,
               t.track_no, t.title, t.caption, t.duration_sec::float8 AS duration_sec
        FROM launch_schedule_segments s
        JOIN tracks t ON t.id = s.track_id
-       WHERE s.started_at_ms >= $1
+       LEFT JOIN launch_track_takedowns k ON k.track_id = s.track_id
+       WHERE s.started_at_ms >= $1 AND k.track_id IS NULL
        ORDER BY s.started_at_ms ASC`,
       [Number(current.ends_at_ms)],
     );
     const ids = buildFallbackCycle({
       currentTrackId: current.track_id,
-      futureTrackIds: futureRes.map((row) => row.track_id),
+      futureTrackIds: futureRes.rows.map((row) => row.track_id),
       rotationTrackIds: rotationIds,
     });
     const meta = new Map<string, { id: string; title: string; caption: string; duration_sec: number }>();
@@ -692,7 +730,7 @@ export class LaunchTimelineService {
       caption: current.caption,
       duration_sec: Number(current.duration_sec),
     });
-    for (const row of futureRes) {
+    for (const row of futureRes.rows) {
       meta.set(row.track_id, {
         id: row.track_id,
         title: row.title,

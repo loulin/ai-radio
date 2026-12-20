@@ -13,12 +13,6 @@ export interface RadioPlaybackFlag {
 export interface TextSongRequestFlag {
   enabled: boolean;
   mode: 'library_match';
-  /**
-   * Kept for config contract compatibility only. Library matches are free and
-   * are never counted or blocked by this value; live generations are limited
-   * by live_song_generation.max_per_token_per_day and the global/day quota.
-   */
-  max_per_token_per_day: number;
 }
 
 export interface LiveSongGenerationFlag {
@@ -201,7 +195,7 @@ export function createDefaultRuntimeConfig(): LaunchRuntimeConfig {
   return {
     flags: {
       radio_playback: { enabled: true },
-      text_song_request: { enabled: true, mode: 'library_match', max_per_token_per_day: 5 },
+      text_song_request: { enabled: true, mode: 'library_match' },
       live_song_generation: {
         enabled: false,
         worker_online: false,
@@ -271,6 +265,11 @@ export function mergeRuntimeConfig(
   return merged as unknown as LaunchRuntimeConfig;
 }
 
+/** Structural equality for validated runtime config snapshots. */
+export function runtimeConfigsEqual(a: LaunchRuntimeConfig, b: LaunchRuntimeConfig): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 type FlagFieldSchema =
   | { type: 'boolean' }
   | { type: 'int'; min: number; max: number }
@@ -281,7 +280,6 @@ const FLAG_SCHEMAS: Record<keyof LaunchFlags, Record<string, FlagFieldSchema>> =
   text_song_request: {
     enabled: { type: 'boolean' },
     mode: { type: 'enum', values: ['library_match'] },
-    max_per_token_per_day: { type: 'int', min: 0, max: 1000 },
   },
   live_song_generation: {
     enabled: { type: 'boolean' },
@@ -354,6 +352,17 @@ function validateFlagField(flag: string, prop: string, schema: FlagFieldSchema, 
 export function validateConfigUpdate(body: unknown): ConfigValidationResult {
   if (!isPlainObject(body)) return validationError('Request body must be a JSON object');
 
+  const allowedTopLevel = new Set([
+    'flags',
+    'kill_switch',
+    'maintenance',
+    'release',
+    'expected_flags_version',
+  ]);
+  for (const key of Object.keys(body)) {
+    if (!allowedTopLevel.has(key)) return validationError(`Unknown config field '${key}'`);
+  }
+
   const patch: ConfigUpdatePatch = {};
 
   if (body.expected_flags_version !== undefined) {
@@ -401,6 +410,11 @@ export function validateConfigUpdate(body: unknown): ConfigValidationResult {
 
   if (body.maintenance !== undefined) {
     if (!isPlainObject(body.maintenance)) return validationError('maintenance must be an object');
+    for (const key of Object.keys(body.maintenance)) {
+      if (key !== 'enabled' && key !== 'message') {
+        return validationError(`Unknown maintenance field '${key}'`);
+      }
+    }
     const maintenance: Partial<MaintenanceConfig> = {};
     if (body.maintenance.enabled !== undefined) {
       if (typeof body.maintenance.enabled !== 'boolean') return validationError('maintenance.enabled must be a boolean');
@@ -445,16 +459,34 @@ export function validateConfigUpdate(body: unknown): ConfigValidationResult {
 export function parseStoredRuntimeConfig(raw: unknown): LaunchRuntimeConfig {
   const defaults = createDefaultRuntimeConfig();
   if (!isPlainObject(raw)) return defaults;
+  const normalizedRaw = stripRetiredStoredFields(raw);
   const validated = validateConfigUpdate({
-    flags: raw.flags,
-    kill_switch: raw.kill_switch,
-    maintenance: raw.maintenance,
-    release: raw.release,
+    flags: normalizedRaw.flags,
+    kill_switch: normalizedRaw.kill_switch,
+    maintenance: normalizedRaw.maintenance,
+    release: normalizedRaw.release,
   });
   if (!validated.ok) return defaults;
   const merged = mergeRuntimeConfig(defaults, validated.value);
   merged.flags.live_song_generation.worker_online = false;
   return merged;
+}
+
+/**
+ * The old text-request per-token counter was retired (library matching is free
+ * and only the per-IP cap remains). Drop just that historical persisted field
+ * while still rejecting arbitrary unknown fields in stored/external configs.
+ */
+function stripRetiredStoredFields(raw: Record<string, unknown>): Record<string, unknown> {
+  if (!isPlainObject(raw.flags) || !isPlainObject(raw.flags.text_song_request)) return raw;
+  const textFlag = raw.flags.text_song_request;
+  if (!Object.prototype.hasOwnProperty.call(textFlag, 'max_per_token_per_day')) return raw;
+  const normalizedTextFlag: Record<string, unknown> = { ...textFlag };
+  delete normalizedTextFlag.max_per_token_per_day;
+  return {
+    ...raw,
+    flags: { ...raw.flags, text_song_request: normalizedTextFlag },
+  };
 }
 
 export function buildConfigResponse(params: {

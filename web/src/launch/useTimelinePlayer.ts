@@ -23,6 +23,20 @@ export const FALLBACK_STORAGE_KEY = 'ai-radio.fallback.v1';
 export const FALLBACK_TIMEOUT_MS = 4000;
 export const SLEEP_FADE_MS = 30_000;
 export const SLEEP_TICK_MS = 250;
+/** Automatic retries for one audio track instance before falling back to the backup playlist. */
+export const MAX_AUDIO_RECOVERY_ATTEMPTS = 2;
+/** How long a muted in-gesture unlock may wait before the fresh join takes over. */
+export const GESTURE_UNLOCK_TIMEOUT_MS = 1000;
+/** Short silent 8 kHz mono WAV used only to unlock the audio element before the first /now arrives. */
+export const SILENT_UNLOCK_WAV = 'data:audio/wav;base64,UklGRrQBAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YZABAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+const FALLBACK_UNAVAILABLE_ERROR = 'The stream is quiet right now. Trying again shortly.';
+const FALLBACK_AUDIO_ERROR = 'The backup playlist is unavailable right now. Trying again shortly.';
+
+interface GestureUnlock {
+  active: boolean;
+  promise: Promise<void>;
+  finish: () => void;
+}
 
 export type SleepTimerMinutes = 15 | 30 | 60;
 export type PlayerSource = 'live' | 'fallback' | null;
@@ -140,6 +154,10 @@ function clampVolume(value: number): number {
   return Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
 }
 
+function anchorKey(anchor: { source: 'live' | 'fallback'; trackId: string; startedAtMs: number }): string {
+  return `${anchor.source}:${anchor.trackId}:${anchor.startedAtMs}`;
+}
+
 export interface TimelinePlayerOptions {
   /** Start playing as soon as the first timeline arrives (used when returning from a gate). */
   autoPlay?: boolean;
@@ -181,10 +199,18 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
   const pendingNowRef = useRef<StationNow | null>(null);
   const pendingPositionRef = useRef<number | null>(null);
   const advancingRef = useRef(false);
-  const nowInflightRef = useRef(false);
   const recoveringRef = useRef(false);
   const resumeInflightRef = useRef(false);
   const wantPlayRef = useRef(options.autoPlay === true);
+  /** True after a manual pause, sleep expiry or autoplay block: no live response may mutate the room. */
+  const pausedLatchRef = useRef(false);
+  /** Monotonic operation token: every intent change or newer live operation invalidates older awaits. */
+  const opSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const fallbackGapTimerRef = useRef<number | null>(null);
+  const fallbackGapUntilRef = useRef<number | null>(null);
+  const audioFailureKeyRef = useRef<string | null>(null);
+  const audioFailuresRef = useRef(0);
   const onApiErrorRef = useRef(options.onApiError);
   onApiErrorRef.current = options.onApiError;
   const nowFailuresRef = useRef(0);
@@ -192,6 +218,49 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
   const initialisedForRef = useRef<string | null>(null);
   const stallTimerRef = useRef<number | null>(null);
   const errorRetryRef = useRef<number | null>(null);
+  const gestureUnlockRef = useRef<GestureUnlock | null>(null);
+
+  const isOpCurrent = useCallback((token: number): boolean => (
+    mountedRef.current && token === opSeqRef.current
+  ), []);
+
+  const clearGapTimer = useCallback(() => {
+    if (fallbackGapTimerRef.current !== null) {
+      window.clearTimeout(fallbackGapTimerRef.current);
+      fallbackGapTimerRef.current = null;
+    }
+    fallbackGapUntilRef.current = null;
+  }, []);
+
+  const resetAudioFailures = useCallback(() => {
+    audioFailureKeyRef.current = null;
+    audioFailuresRef.current = 0;
+  }, []);
+
+  const clearRecoveryTimers = useCallback(() => {
+    if (errorRetryRef.current !== null) {
+      window.clearTimeout(errorRetryRef.current);
+      errorRetryRef.current = null;
+    }
+    if (stallTimerRef.current !== null) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+  }, []);
+
+  /**
+   * Claim the timeline for a new live operation. Older async work is invalidated by the
+   * token, and every ownership flag/timer it may have left behind is cleared here so a
+   * stale owner can never leave resume/advance/recovery locks stuck.
+   */
+  const beginOp = useCallback((): number => {
+    opSeqRef.current += 1;
+    resumeInflightRef.current = false;
+    advancingRef.current = false;
+    recoveringRef.current = false;
+    clearRecoveryTimers();
+    return opSeqRef.current;
+  }, [clearRecoveryTimers]);
 
   // --- Audio output, analyser graph and sleep timer -------------------------
   const userVolumeRef = useRef(INITIAL_PLAYER_STATE.volume);
@@ -214,6 +283,79 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     const factor = graphOwnsFade ? 1 : fadeRef.current;
     audio.volume = clampVolume(userVolumeRef.current * factor);
   }, []);
+
+  const cancelGestureUnlock = useCallback(() => {
+    gestureUnlockRef.current?.finish();
+  }, []);
+
+  /**
+   * Unlock the existing <audio> element inside the click's synchronous call stack.
+   * The old source is muted and silenced first, re-paused as soon as playback is
+   * admitted, and its position is restored; no timeline state or anchor changes here.
+   * The fresh /now join awaits this promise, then reloads and seeks to the live point.
+   */
+  const unlockAudioInGesture = useCallback((): Promise<void> => {
+    const audio = audioRef.current;
+    if (!audio || !audio.paused) return Promise.resolve();
+    const existing = gestureUnlockRef.current;
+    if (existing) return existing.promise;
+
+    const hadSrc = Boolean(audio.src);
+    const startAt = audio.currentTime;
+    let resolvePromise: () => void = () => {};
+    const promise = new Promise<void>((resolve) => { resolvePromise = resolve; });
+    let settled = false;
+    let timeoutId: number | null = null;
+    let entry: GestureUnlock;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      entry.active = false;
+      if (gestureUnlockRef.current === entry) gestureUnlockRef.current = null;
+      const el = audioRef.current;
+      if (el) {
+        try { el.pause(); } catch { /* ignore */ }
+        if (hadSrc) {
+          try { el.currentTime = startAt; } catch { /* live metadata may not allow seeking yet */ }
+        } else {
+          // Drop only the temporary silent unlock source; the fresh /now join supplies the real one.
+          try {
+            el.removeAttribute('src');
+            el.load();
+          } catch { /* ignore */ }
+        }
+        el.muted = mutedRef.current;
+        applyUserVolume();
+      }
+      resolvePromise();
+    };
+    entry = { active: true, promise, finish };
+    gestureUnlockRef.current = entry;
+    audio.muted = true;
+    audio.volume = 0;
+    // With no source yet (first /now still in flight), a tiny silent WAV gives the gesture
+    // a legal media element to unlock. It is removed again before the fresh source is applied.
+    if (!hadSrc) audio.src = SILENT_UNLOCK_WAV;
+    timeoutId = window.setTimeout(finish, GESTURE_UNLOCK_TIMEOUT_MS);
+    let result: Promise<void> | undefined;
+    try {
+      result = audio.play();
+    } catch {
+      finish();
+      return promise;
+    }
+    if (result && typeof result.then === 'function') {
+      result.then(() => finish(), () => finish());
+    } else {
+      const onPlaying = () => {
+        audio.removeEventListener('playing', onPlaying);
+        finish();
+      };
+      audio.addEventListener('playing', onPlaying);
+    }
+    return promise;
+  }, [applyUserVolume]);
 
   const resetGraphGain = useCallback(() => {
     graphFadeScheduledForRef.current = null;
@@ -321,20 +463,26 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     fadeRef.current = 1;
     const audio = audioRef.current;
     const wasPlaying = audio ? !audio.paused : stateRef.current.playing;
-    // End of the timer is a local stop: never auto-rejoin until the listener presses play.
+    const wasActive = wantPlayRef.current || wasPlaying || stateRef.current.playing;
+    // End of the timer is a local stop: invalidate every in-flight live operation and
+    // never auto-rejoin until the listener presses play.
     wantPlayRef.current = false;
+    pausedLatchRef.current = true;
+    beginOp();
+    cancelGestureUnlock();
+    clearGapTimer();
     if (audio) audio.pause();
     resetGraphGain();
     applyUserVolume();
     patch({
       playing: false,
-      phase: stateRef.current.track ? 'paused' : stateRef.current.phase,
+      phase: stateRef.current.track || wasActive ? 'paused' : stateRef.current.phase,
       sleepEndsAtMs: null,
       sleepRemainingSec: null,
       sleepFading: false,
-      sleepEnded: wasPlaying || stateRef.current.playing,
+      sleepEnded: wasActive,
     });
-  }, [applyUserVolume, clearSleepTimers, patch, resetGraphGain]);
+  }, [applyUserVolume, beginOp, cancelGestureUnlock, clearGapTimer, clearSleepTimers, patch, resetGraphGain]);
 
   const tickSleep = useCallback(() => {
     const endsAt = sleepEndsAtRef.current;
@@ -419,20 +567,24 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
 
   const attemptPlay = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio || !audio.src) return;
+    if (!wantPlayRef.current || !audio || !audio.src) return;
     ensureAudioGraph();
     let promise: Promise<void> | undefined;
     try {
       promise = audio.play();
     } catch {
-      patch({ blocked: true, playing: false, phase: 'paused' });
+      if (wantPlayRef.current) patch({ blocked: true, playing: false, phase: 'paused' });
       return;
     }
     if (promise) {
       void promise.catch((error: unknown) => {
+        // A pause, sleep expiry or newer operation already won: never revive or relabel it.
+        if (!wantPlayRef.current) return;
         const name = errorName(error);
         if (name === 'NotAllowedError') {
           wantPlayRef.current = false;
+          pausedLatchRef.current = true;
+          beginOp();
           patch({ blocked: true, playing: false, phase: 'paused' });
         } else if (name === 'AbortError') {
           // Paused or source replaced mid-request: not an error.
@@ -441,17 +593,20 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
         }
       });
     }
-  }, [ensureAudioGraph, patch]);
+  }, [beginOp, ensureAudioGraph, patch]);
 
-  const applyLive = useCallback((now: StationNow) => {
+  const applyLive = useCallback((now: StationNow, token?: number): boolean => {
+    if (token !== undefined && !isOpCurrent(token)) return false;
     const b = bootstrapRef.current;
     const audio = audioRef.current;
-    if (!b || !audio) return;
+    if (!b || !audio) return false;
+    // A fresh anchor supersedes any watchdog scheduled for the previous source/attempt.
+    clearRecoveryTimers();
     const clock = getClock();
     const durationMs = Math.max(1, Math.round(now.track.duration_sec * 1000));
     const startedAt = now.started_at_ms;
     const endsAt = Number.isFinite(now.ends_at_ms) && now.ends_at_ms > startedAt ? now.ends_at_ms : startedAt + durationMs;
-    anchorRef.current = {
+    const anchor: PlayerAnchor = {
       trackId: now.track.id,
       startedAtMs: startedAt,
       scheduleVersion: now.schedule_version,
@@ -460,6 +615,13 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
       track: now.track,
       endsAtMs: endsAt,
     };
+    anchorRef.current = anchor;
+    const key = anchorKey(anchor);
+    if (audioFailureKeyRef.current !== key) {
+      audioFailureKeyRef.current = key;
+      audioFailuresRef.current = 0;
+    }
+    clearGapTimer();
     pendingNowRef.current = null;
     advancingRef.current = false;
     nowFailuresRef.current = 0;
@@ -491,7 +653,8 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     prefetchNext(now.next_track_id ?? now.next_track?.id ?? null);
     if (wantPlayRef.current) attemptPlay();
     else audio.pause();
-  }, [attemptPlay, getClock, patch, prefetchNext, syncFields]);
+    return true;
+  }, [attemptPlay, clearGapTimer, clearRecoveryTimers, getClock, isOpCurrent, patch, prefetchNext, syncFields]);
 
   const fallbackTrackToTimeline = (track: FallbackTrack): TimelineTrack => ({
     id: track.id,
@@ -503,14 +666,16 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     audio_path: track.audio_path,
   });
 
-  const applyFallback = useCallback((manifest: FallbackManifest, reason: string) => {
+  const applyFallback = useCallback((manifest: FallbackManifest, reason: string, token?: number): boolean => {
+    if (token !== undefined && !isOpCurrent(token)) return false;
     const b = bootstrapRef.current;
     const audio = audioRef.current;
     if (!b || !audio) return false;
     const position = fallbackPlaybackAt(manifest, getClock().now());
     if (!position) return false;
+    clearRecoveryTimers();
     const track = fallbackTrackToTimeline(position.track);
-    anchorRef.current = {
+    const anchor: PlayerAnchor = {
       trackId: track.id,
       startedAtMs: position.startedAtMs,
       scheduleVersion: manifest.schedule_version,
@@ -519,9 +684,60 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
       track,
       endsAtMs: position.endsAtMs,
     };
+    anchorRef.current = anchor;
+    const key = anchorKey(anchor);
+    if (audioFailureKeyRef.current !== key) {
+      audioFailureKeyRef.current = key;
+      audioFailuresRef.current = 0;
+    }
     pendingNowRef.current = null;
     advancingRef.current = false;
+    clearGapTimer();
     const url = resolveMediaUrl(b.cdn_origin, track.audio_path);
+    const nextIndex = (position.index + 1) % manifest.tracks.length;
+    const next = manifest.tracks.length > 1 ? manifest.tracks[nextIndex] : null;
+    const nextTrack = next ? { id: next.id, title: next.title } : null;
+    if (position.waitMs > 0) {
+      // Inside a manifest gap: preload only. Starting this track before its clock
+      // start would shift every following track earlier by the gap length.
+      fallbackGapUntilRef.current = position.startedAtMs;
+      audio.pause();
+      pendingPositionRef.current = 0;
+      if (audio.src !== url) {
+        audio.src = url;
+        try { audio.currentTime = 0; } catch { /* ignore */ }
+        audio.load();
+      }
+      patch({
+        source: 'fallback',
+        track,
+        nextTrack,
+        durationSec: track.duration_sec,
+        positionSec: 0,
+        progress: 0,
+        scheduleVersion: manifest.schedule_version,
+        schedulePending: false,
+        fallbackReason: reason,
+        error: null,
+        playing: false,
+        phase: wantPlayRef.current ? 'buffering' : stateRef.current.phase,
+      });
+      prefetchNext(next ? next.id : null);
+      if (wantPlayRef.current) {
+        // Bound to the fallback anchor/manifest, not to a transient poll token: an ordinary
+        // failed live probe must not cancel this deadline. On wake it re-evaluates the clock
+        // and re-arms for whatever wait remains (or starts the track once the gap is over).
+        fallbackGapTimerRef.current = window.setTimeout(() => {
+          fallbackGapTimerRef.current = null;
+          if (!wantPlayRef.current || pausedLatchRef.current) return;
+          const nowAnchor = anchorRef.current;
+          if (!nowAnchor || nowAnchor.source !== 'fallback' || anchorKey(nowAnchor) !== key) return;
+          const current = fallbackManifestRef.current ?? manifest;
+          applyFallback(current, reason);
+        }, position.waitMs + 20);
+      }
+      return true;
+    }
     if (audio.src !== url) {
       pendingPositionRef.current = position.offsetSec;
       audio.src = url;
@@ -532,12 +748,10 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
       if (audio.error) audio.load();
       try { audio.currentTime = position.offsetSec; } catch { /* ignore */ }
     }
-    const nextIndex = (position.index + 1) % manifest.tracks.length;
-    const next = manifest.tracks.length > 1 ? manifest.tracks[nextIndex] : null;
     patch({
       source: 'fallback',
       track,
-      nextTrack: next ? { id: next.id, title: next.title } : null,
+      nextTrack,
       durationSec: track.duration_sec,
       positionSec: position.offsetSec,
       progress: track.duration_sec > 0 ? position.offsetSec / track.duration_sec : 0,
@@ -550,7 +764,7 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     if (wantPlayRef.current) attemptPlay();
     else audio.pause();
     return true;
-  }, [attemptPlay, getClock, patch, prefetchNext]);
+  }, [attemptPlay, clearGapTimer, clearRecoveryTimers, getClock, isOpCurrent, patch, prefetchNext]);
 
   const readFallbackFromStorage = useCallback((): FallbackManifest | null => {
     if (fallbackManifestRef.current) return fallbackManifestRef.current;
@@ -592,21 +806,40 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     return manifest;
   }, [readFallbackFromStorage]);
 
-  const enterFallback = useCallback(async (reason: string): Promise<boolean> => {
+  const enterFallback = useCallback(async (
+    reason: string,
+    token: number,
+    options: { forceError?: boolean; error?: string } = {},
+  ): Promise<boolean> => {
     const manifest = await getFallbackManifest();
-    if (manifest) return applyFallback(manifest, reason);
-    if (!anchorRef.current) {
-      patch({ phase: 'error', error: 'The stream is quiet right now. Trying again shortly.' });
-    } else {
+    if (!isOpCurrent(token)) return false;
+    if (manifest && applyFallback(manifest, reason, token)) return true;
+    const anchor = anchorRef.current;
+    const audio = audioRef.current;
+    // A poll hiccup while the current live audio is still audibly playing should not stop it.
+    const stillPlaying = options.forceError !== true
+      && anchor !== null
+      && audio !== null
+      && !audio.paused
+      && !audio.ended
+      && stateRef.current.playing;
+    if (stillPlaying) {
       patch({ fallbackReason: reason });
+      return false;
     }
+    patch({ phase: 'error', playing: false, fallbackReason: reason, error: options.error ?? FALLBACK_UNAVAILABLE_ERROR });
     return false;
-  }, [applyFallback, getFallbackManifest, patch]);
+  }, [applyFallback, getFallbackManifest, isOpCurrent, patch]);
 
-  const fetchNow = useCallback(async (): Promise<{ now: StationNow | null; error: string | null }> => {
+  const fetchNow = useCallback(async (): Promise<{
+    now: StationNow | null;
+    error: string | null;
+    sentAt: number;
+    receivedAt: number;
+  }> => {
     const b = bootstrapRef.current;
-    if (!b) return { now: null, error: 'No bootstrap configuration.' };
     const t0 = performance.now();
+    if (!b) return { now: null, error: 'No bootstrap configuration.', sentAt: t0, receivedAt: t0 };
     const result = await httpJson(
       fetch,
       `${b.api_origin.replace(/\/+$/, '')}/v1/station/now`,
@@ -621,18 +854,21 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
       return {
         now: null,
         error: result.error ?? result.problem?.code ?? result.problem?.detail ?? `HTTP ${result.status}`,
+        sentAt: t0,
+        receivedAt: t1,
       };
     }
     const now = parseStationNow(result.data);
-    if (!now) return { now: null, error: 'invalid-response' };
-    getClock().sample(now.server_time_ms, t0, t1);
-    return { now, error: null };
-  }, [getClock]);
+    if (!now) return { now: null, error: 'invalid-response', sentAt: t0, receivedAt: t1 };
+    // Clock sampling happens only after the caller accepts the response as current.
+    return { now, error: null, sentAt: t0, receivedAt: t1 };
+  }, []);
 
-  const handleNow = useCallback((now: StationNow) => {
+  const handleNow = useCallback((now: StationNow, token: number) => {
+    if (!isOpCurrent(token) || pausedLatchRef.current) return;
     const anchor = anchorRef.current;
     if (!anchor || anchor.source === 'fallback') {
-      applyLive(now);
+      applyLive(now, token);
       return;
     }
     const action = classifyTimelineUpdate(
@@ -640,109 +876,158 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
       anchorFromNow(now),
     );
     if (action === 'apply') {
-      applyLive(now);
+      applyLive(now, token);
       return;
     }
-    if (action === 'defer') {
-      pendingNowRef.current = now;
-    } else {
-      pendingNowRef.current = null;
-    }
+    if (action === 'defer') pendingNowRef.current = now;
     patch({
       nextTrack: now.next_track,
-      schedulePending: action === 'defer',
+      schedulePending: pendingNowRef.current !== null,
       ...syncFields(),
     });
     prefetchNext(now.next_track_id ?? now.next_track?.id ?? null);
-  }, [applyLive, patch, prefetchNext, syncFields]);
+  }, [applyLive, isOpCurrent, patch, prefetchNext, syncFields]);
 
   const initialise = useCallback(async () => {
-    if (nowInflightRef.current) return;
-    nowInflightRef.current = true;
-    try {
-      patch({ phase: stateRef.current.track ? stateRef.current.phase : 'loading', error: null });
-      const { now } = await fetchNow();
-      if (now) {
-        handleNow(now);
-      } else {
-        nowFailuresRef.current += 1;
-        patch({ nowFailures: nowFailuresRef.current });
-        await enterFallback('Timeline unavailable — using the fallback playlist');
-      }
-    } finally {
-      nowInflightRef.current = false;
-    }
-  }, [enterFallback, fetchNow, handleNow, patch]);
-
-  const pollNow = useCallback(async () => {
-    if (nowInflightRef.current || !bootstrapRef.current) return;
-    nowInflightRef.current = true;
-    try {
-      const { now, error } = await fetchNow();
-      if (now) {
-        nowFailuresRef.current = 0;
-        handleNow(now);
-        return;
-      }
+    const token = beginOp();
+    clearGapTimer();
+    patch({ phase: stateRef.current.track ? stateRef.current.phase : 'loading', error: null });
+    const res = await fetchNow();
+    if (!isOpCurrent(token)) return;
+    if (res.now) {
+      getClock().sample(res.now.server_time_ms, res.sentAt, res.receivedAt);
+      nowFailuresRef.current = 0;
+      // Metadata is loaded even on Welcome; audio only starts when wantPlay is true (autoPlay/enter).
+      applyLive(res.now, token);
+    } else {
       nowFailuresRef.current += 1;
       patch({ nowFailures: nowFailuresRef.current });
-      if (error === 'timeout' || nowFailuresRef.current >= 2) {
-        await enterFallback(error === 'timeout' ? 'Now timed out — using the fallback playlist' : 'Now unavailable — using the fallback playlist');
-      }
-    } finally {
-      nowInflightRef.current = false;
+      await enterFallback('Timeline unavailable — using the fallback playlist', token);
     }
-  }, [enterFallback, fetchNow, handleNow, patch]);
+  }, [applyLive, beginOp, clearGapTimer, enterFallback, fetchNow, getClock, isOpCurrent, patch]);
 
-  const advanceAtBoundary = useCallback(async () => {
-    if (advancingRef.current) return;
-    advancingRef.current = true;
-    patch({ phase: 'loading' });
-    let applied = false;
-    for (let attempt = 0; attempt < 4 && !applied; attempt += 1) {
-      const { now } = await fetchNow();
-      if (!now) break;
-      const anchor = anchorRef.current;
-      if (anchor && anchor.source === 'live' && !isNewTimelineInstance(anchor, anchorFromNow(now))) {
-        // The server has not crossed the boundary yet: retry briefly, then fall back.
-        await sleep(450);
-        continue;
-      }
+  const pollNow = useCallback(async () => {
+    if (!mountedRef.current || !bootstrapRef.current || pausedLatchRef.current) return;
+    if (stateRef.current.phase === 'paused' || stateRef.current.phase === 'idle') return;
+    if (advancingRef.current || recoveringRef.current || resumeInflightRef.current) return;
+    // A pending error retry or stall watchdog owns recovery. A routine poll must neither
+    // cancel it nor steal its token: a same-track 200 cannot restart the audio by itself.
+    if (errorRetryRef.current !== null || stallTimerRef.current !== null) return;
+    const token = beginOp();
+    const { now, error, sentAt, receivedAt } = await fetchNow();
+    if (!isOpCurrent(token) || pausedLatchRef.current) return;
+    if (now) {
+      getClock().sample(now.server_time_ms, sentAt, receivedAt);
       nowFailuresRef.current = 0;
-      applyLive(now);
-      applied = true;
-    }
-    if (applied) return;
-    const anchor = anchorRef.current;
-    const pending = pendingNowRef.current;
-    if (anchor && pending && isNewTimelineInstance(anchor, anchorFromNow(pending))) {
-      applyLive(pending);
+      handleNow(now, token);
       return;
     }
-    const resumed = await enterFallback('Track boundary — using the fallback playlist');
-    if (!resumed) {
-      advancingRef.current = false;
-      patch({ phase: anchorRef.current ? 'paused' : 'error' });
+    nowFailuresRef.current += 1;
+    patch({ nowFailures: nowFailuresRef.current });
+    if (error === 'timeout' || nowFailuresRef.current >= 2) {
+      // A known-bad fallback track is not reloaded on every failed live probe; wait for live.
+      if (anchorRef.current?.source === 'fallback' && stateRef.current.phase === 'error') return;
+      await enterFallback(
+        error === 'timeout' ? 'Now timed out — using the fallback playlist' : 'Now unavailable — using the fallback playlist',
+        token,
+      );
     }
-  }, [applyLive, enterFallback, fetchNow, patch]);
+  }, [beginOp, enterFallback, fetchNow, getClock, handleNow, isOpCurrent, patch]);
+
+  const advanceAtBoundary = useCallback(async () => {
+    if (advancingRef.current || !wantPlayRef.current) return;
+    const token = beginOp();
+    advancingRef.current = true;
+    clearGapTimer();
+    patch({ phase: 'loading', playing: false });
+    let applied = false;
+    try {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        if (!isOpCurrent(token) || !wantPlayRef.current) return;
+        const res = await fetchNow();
+        if (!isOpCurrent(token) || !wantPlayRef.current) return;
+        if (!res.now) break;
+        getClock().sample(res.now.server_time_ms, res.sentAt, res.receivedAt);
+        const anchor = anchorRef.current;
+        if (anchor && anchor.source === 'live' && !isNewTimelineInstance(anchor, anchorFromNow(res.now))) {
+          // The server has not crossed the boundary yet: retry briefly, then fall back.
+          if (attempt === 3) break;
+          await sleep(450);
+          if (!isOpCurrent(token) || !wantPlayRef.current) return;
+          continue;
+        }
+        nowFailuresRef.current = 0;
+        applyLive(res.now, token);
+        applied = true;
+        break;
+      }
+      if (applied) return;
+      const anchor = anchorRef.current;
+      const pending = pendingNowRef.current;
+      if (anchor && pending && isNewTimelineInstance(anchor, anchorFromNow(pending))) {
+        applyLive(pending, token);
+        return;
+      }
+      await enterFallback('Track boundary — using the fallback playlist', token, { forceError: true });
+    } finally {
+      if (token === opSeqRef.current) advancingRef.current = false;
+    }
+  }, [applyLive, beginOp, clearGapTimer, enterFallback, fetchNow, getClock, isOpCurrent, patch]);
 
   const recoverAudio = useCallback(async () => {
-    if (recoveringRef.current) return;
+    if (recoveringRef.current || !wantPlayRef.current || !mountedRef.current) return;
+    const anchor = anchorRef.current;
+    if (!anchor) return;
+    const key = anchorKey(anchor);
+    if (audioFailureKeyRef.current !== key) {
+      audioFailureKeyRef.current = key;
+      audioFailuresRef.current = 0;
+    }
+    audioFailuresRef.current += 1;
+    if (audioFailuresRef.current > MAX_AUDIO_RECOVERY_ATTEMPTS) {
+      if (anchor.source === 'fallback') {
+        // The backup audio itself keeps failing: stop the tight URL retry loop and show off-air.
+        beginOp();
+        clearGapTimer();
+        audioRef.current?.pause();
+        patch({ phase: 'error', playing: false, error: FALLBACK_AUDIO_ERROR });
+        return;
+      }
+      const token = beginOp();
+      recoveringRef.current = true;
+      clearGapTimer();
+      try {
+        await enterFallback('Playback unavailable — using the fallback playlist', token, { forceError: true });
+      } finally {
+        if (token === opSeqRef.current) recoveringRef.current = false;
+      }
+      return;
+    }
+    const token = beginOp();
     recoveringRef.current = true;
+    clearGapTimer();
     try {
       const audio = audioRef.current;
-      if (audio && audio.error) audio.load();
-      const { now } = await fetchNow();
-      if (now) {
+      if (anchor.source === 'live' && audio?.error) audio.load();
+      const res = await fetchNow();
+      if (!isOpCurrent(token) || !wantPlayRef.current) return;
+      if (res.now) {
+        getClock().sample(res.now.server_time_ms, res.sentAt, res.receivedAt);
         nowFailuresRef.current = 0;
-        applyLive(now);
+        applyLive(res.now, token);
       } else {
-        await enterFallback('Playback stalled — using the fallback playlist');
+        await enterFallback(
+          anchor.source === 'fallback'
+            ? 'Playback interrupted — retrying the backup playlist'
+            : 'Playback interrupted — using the fallback playlist',
+          token,
+          { forceError: true },
+        );
       }
     } finally {
-      recoveringRef.current = false;
+      if (token === opSeqRef.current) recoveringRef.current = false;
     }
-  }, [applyLive, enterFallback, fetchNow]);
+  }, [applyLive, beginOp, clearGapTimer, enterFallback, fetchNow, getClock, isOpCurrent, patch]);
 
   const clearStallTimer = useCallback(() => {
     if (stallTimerRef.current !== null) {
@@ -758,26 +1043,52 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     audio.preload = 'auto';
     audio.crossOrigin = 'anonymous';
 
-    const onPlay = () => patch({ playing: true, blocked: false, error: null });
+    const onPlay = () => {
+      if (gestureUnlockRef.current?.active) return;
+      if (!wantPlayRef.current) return;
+      patch({ playing: true, blocked: false, error: null });
+    };
     const onPlaying = () => {
-      clearStallTimer();
+      if (gestureUnlockRef.current?.active) return;
+      if (!wantPlayRef.current) return;
+      // Playback really started for the current anchor: retire any older error/stall timer.
+      clearRecoveryTimers();
       patch({ playing: true, phase: 'playing', blocked: false, error: null });
       ensureAudioGraph();
     };
     const onPause = () => {
+      if (gestureUnlockRef.current?.active) return;
       patch({ playing: false });
-      if (stateRef.current.phase === 'playing' || stateRef.current.phase === 'buffering') patch({ phase: 'paused' });
+      if (!wantPlayRef.current && (stateRef.current.phase === 'playing' || stateRef.current.phase === 'buffering')) {
+        patch({ phase: 'paused' });
+      }
     };
     const onWaiting = () => {
+      if (gestureUnlockRef.current?.active) return;
+      if (!wantPlayRef.current) return;
       patch({ phase: 'buffering' });
       clearStallTimer();
+      const scheduledOp = opSeqRef.current;
+      const scheduledAnchor = anchorRef.current ? anchorKey(anchorRef.current) : null;
       stallTimerRef.current = window.setTimeout(() => {
+        stallTimerRef.current = null;
+        if (opSeqRef.current !== scheduledOp || !wantPlayRef.current || pausedLatchRef.current) return;
+        const currentAnchor = anchorRef.current;
+        if (!currentAnchor || anchorKey(currentAnchor) !== scheduledAnchor) return;
         const el = audioRef.current;
-        if (el && !el.paused && el.readyState < 3) void recoverAudio();
+        if (wantPlayRef.current && el && !el.paused && el.readyState < 3) void recoverAudio();
       }, 4000);
     };
     const onCanPlay = () => {
+      if (gestureUnlockRef.current?.active) return;
       clearStallTimer();
+      if (!wantPlayRef.current) return;
+      // A preloaded fallback track inside a manifest gap is not paused by the listener;
+      // keep the room in Buffering until the gap deadline actually starts playback.
+      if (fallbackGapUntilRef.current !== null) {
+        if (stateRef.current.phase !== 'buffering' || stateRef.current.playing) patch({ phase: 'buffering', playing: false });
+        return;
+      }
       if (stateRef.current.phase === 'loading' || stateRef.current.phase === 'buffering') {
         patch({ phase: audio.paused ? 'paused' : 'playing' });
       }
@@ -793,12 +1104,26 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
       }
     };
     const onEnded = () => {
+      if (gestureUnlockRef.current?.active) return;
+      if (!wantPlayRef.current) return;
       void advanceAtBoundary();
     };
     const onError = () => {
-      if (errorRetryRef.current !== null) window.clearTimeout(errorRetryRef.current);
-      patch({ phase: 'error', error: 'The stream was interrupted. Reconnecting…' });
-      errorRetryRef.current = window.setTimeout(() => { void recoverAudio(); }, 700);
+      if (gestureUnlockRef.current?.active) return;
+      // Errors discovered while paused/preloading must not relabel or wake a paused listener.
+      if (!wantPlayRef.current) return;
+      clearRecoveryTimers();
+      patch({ phase: 'error', playing: false, error: 'The stream was interrupted. Reconnecting…' });
+      const scheduledOp = opSeqRef.current;
+      const scheduledAnchor = anchorRef.current ? anchorKey(anchorRef.current) : null;
+      errorRetryRef.current = window.setTimeout(() => {
+        errorRetryRef.current = null;
+        // A newer play/resume/pause owns the timeline now: never let an old retry hijack it.
+        if (opSeqRef.current !== scheduledOp || !wantPlayRef.current || pausedLatchRef.current) return;
+        const currentAnchor = anchorRef.current;
+        if (!currentAnchor || anchorKey(currentAnchor) !== scheduledAnchor) return;
+        void recoverAudio();
+      }, 700);
     };
 
     audio.addEventListener('play', onPlay);
@@ -822,9 +1147,21 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
       clearStallTimer();
-      if (errorRetryRef.current !== null) window.clearTimeout(errorRetryRef.current);
+      gestureUnlockRef.current?.finish();
+      if (errorRetryRef.current !== null) {
+        window.clearTimeout(errorRetryRef.current);
+        errorRetryRef.current = null;
+      }
+      clearRecoveryTimers();
+      clearGapTimer();
     };
-  }, [advanceAtBoundary, clearStallTimer, ensureAudioGraph, patch, recoverAudio]);
+  }, [advanceAtBoundary, clearGapTimer, clearRecoveryTimers, clearStallTimer, ensureAudioGraph, patch, recoverAudio]);
+
+  // --- Mount lifetime ----------------------------------------------------------
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // --- Initial timeline load + periodic now polling ---------------------------
   useEffect(() => {
@@ -832,6 +1169,9 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     const key = bootstrap.api_origin;
     if (initialisedForRef.current !== key) {
       initialisedForRef.current = key;
+      beginOp();
+      clearGapTimer();
+      resetAudioFailures();
       anchorRef.current = null;
       pendingNowRef.current = null;
       nowFailuresRef.current = 0;
@@ -842,13 +1182,13 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     }
     const timer = window.setInterval(() => { void pollNow(); }, NOW_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [bootstrap, getFallbackManifest, initialise, patch, pollNow]);
+  }, [beginOp, bootstrap, clearGapTimer, getFallbackManifest, initialise, patch, pollNow, resetAudioFailures]);
 
   // --- Position tick -----------------------------------------------------------
   useEffect(() => {
     const timer = window.setInterval(() => {
       const audio = audioRef.current;
-      if (!audio) return;
+      if (!audio || gestureUnlockRef.current?.active) return;
       const duration = Number.isFinite(audio.duration) && audio.duration > 0
         ? audio.duration
         : stateRef.current.durationSec;
@@ -873,7 +1213,16 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       clearSleepTimers();
+      gestureUnlockRef.current?.finish();
+      clearGapTimer();
       sleepEndsAtRef.current = null;
+      const audio = audioRef.current;
+      if (audio) audio.pause();
+      const preload = preloadRef.current;
+      if (preload) {
+        preload.removeAttribute('src');
+        try { preload.load(); } catch { /* ignore */ }
+      }
       const graph = graphRef.current;
       graphRef.current = null;
       if (graph) {
@@ -884,62 +1233,68 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
         } catch { /* ignore */ }
       }
     };
-  }, [clearSleepTimers, tickSleep]);
+  }, [clearGapTimer, clearSleepTimers, tickSleep]);
 
   // --- Public controls ----------------------------------------------------------
-  const resumeLive = useCallback(async (): Promise<void> => {
-    if (resumeInflightRef.current) return;
+  const resumeLive = useCallback(async (unlockPromise?: Promise<void>): Promise<void> => {
+    if (!mountedRef.current || resumeInflightRef.current) return;
+    const token = beginOp();
     resumeInflightRef.current = true;
-    patch({ blocked: false, error: null, sleepEnded: false });
+    clearGapTimer();
+    patch({ blocked: false, error: null, sleepEnded: false, phase: 'loading' });
     try {
-      // Strict live: fetch fresh now and align to the current live point, ignoring the paused position.
-      const { now } = await fetchNow();
-      if (now) {
+      // Strict live: fetch fresh now and align to the current live point, ignoring any old anchor/position.
+      // Start the network request immediately, but let the muted in-gesture unlock settle
+      // before loading/playing the fresh source so the later play() inherits permission.
+      const nowRequest = fetchNow();
+      if (unlockPromise) await unlockPromise;
+      const res = await nowRequest;
+      if (!isOpCurrent(token) || !wantPlayRef.current) return;
+      if (res.now) {
+        getClock().sample(res.now.server_time_ms, res.sentAt, res.receivedAt);
         nowFailuresRef.current = 0;
-        applyLive(now);
+        applyLive(res.now, token);
         return;
       }
-      const usedFallback = await enterFallback('Station unavailable — using the fallback playlist');
-      if (!usedFallback) {
-        wantPlayRef.current = false;
-        patch({
-          playing: false,
-          phase: anchorRef.current ? 'paused' : 'error',
-          error: "We couldn't reach the live station. Please try again.",
-        });
-      }
+      await enterFallback('Station unavailable — using the fallback playlist', token, {
+        forceError: true,
+        error: "We couldn't reach the live station. Please try again.",
+      });
     } finally {
-      resumeInflightRef.current = false;
+      if (token === opSeqRef.current) resumeInflightRef.current = false;
     }
-  }, [applyLive, enterFallback, fetchNow, patch]);
+  }, [applyLive, beginOp, clearGapTimer, enterFallback, fetchNow, getClock, isOpCurrent, patch]);
 
   const pause = useCallback(() => {
     wantPlayRef.current = false;
+    pausedLatchRef.current = true;
+    beginOp();
+    cancelGestureUnlock();
+    clearGapTimer();
     const audio = audioRef.current;
     audio?.pause();
     patch({ playing: false, phase: stateRef.current.track ? 'paused' : stateRef.current.phase });
-  }, [patch]);
+  }, [beginOp, cancelGestureUnlock, clearGapTimer, patch]);
 
   const play = useCallback(() => {
+    if (wantPlayRef.current && (stateRef.current.playing || resumeInflightRef.current)) return;
+    resetAudioFailures();
+    clearRecoveryTimers();
     wantPlayRef.current = true;
-    patch({ blocked: false });
+    pausedLatchRef.current = false;
+    patch({ blocked: false, sleepEnded: false });
     // Create/resume the audio graph inside the click so playback is never routed into a suspended context.
     ensureAudioGraph();
-    void resumeLive();
-  }, [ensureAudioGraph, resumeLive]);
+    // Unlock the existing element inside this synchronous gesture; the join itself still uses fresh /now.
+    const unlock = unlockAudioInGesture();
+    void resumeLive(unlock);
+  }, [clearRecoveryTimers, ensureAudioGraph, resetAudioFailures, resumeLive, unlockAudioInGesture]);
 
   const enter = useCallback(() => {
-    wantPlayRef.current = true;
-    patch({ blocked: false, sleepEnded: false });
-    const audio = audioRef.current;
-    if (audio && audio.src) {
-      patch({ phase: 'loading' });
-      attemptPlay();
-    } else {
-      ensureAudioGraph();
-    }
-    // If the first now response is still in flight, applyLive() calls attemptPlay() as soon as it lands.
-  }, [attemptPlay, ensureAudioGraph, patch]);
+    if (wantPlayRef.current && (stateRef.current.playing || resumeInflightRef.current)) return;
+    // Start listening is a fresh join: never resume a stale anchor captured while Welcome sat open.
+    play();
+  }, [play]);
 
   const togglePlay = useCallback(() => {
     if (stateRef.current.playing) pause();
@@ -967,18 +1322,42 @@ export function useTimelinePlayer(bootstrap: BootstrapConfig | null, options: Ti
   }, [patch]);
 
   const resync = useCallback(async () => {
+    resetAudioFailures();
     nowFailuresRef.current = 0;
-    if (nowInflightRef.current) return;
-    await initialise();
-  }, [initialise]);
+    if (wantPlayRef.current) {
+      await resumeLive();
+      return;
+    }
+    const token = beginOp();
+    clearGapTimer();
+    const res = await fetchNow();
+    if (!isOpCurrent(token)) return;
+    if (res.now) {
+      getClock().sample(res.now.server_time_ms, res.sentAt, res.receivedAt);
+      applyLive(res.now, token);
+    } else {
+      nowFailuresRef.current += 1;
+      patch({ nowFailures: nowFailuresRef.current });
+      await enterFallback('Timeline unavailable — using the fallback playlist', token);
+    }
+  }, [applyLive, beginOp, clearGapTimer, enterFallback, fetchNow, getClock, isOpCurrent, patch, resetAudioFailures, resumeLive]);
 
   const retry = useCallback(async () => {
+    resetAudioFailures();
     if (stateRef.current.blocked) {
       play();
       return;
     }
-    await resync();
-  }, [play, resync]);
+    if (resumeInflightRef.current) return;
+    if (stateRef.current.playing && stateRef.current.phase !== 'error') return;
+    clearRecoveryTimers();
+    wantPlayRef.current = true;
+    pausedLatchRef.current = false;
+    patch({ blocked: false, error: null, sleepEnded: false });
+    ensureAudioGraph();
+    const unlock = unlockAudioInGesture();
+    await resumeLive(unlock);
+  }, [clearRecoveryTimers, ensureAudioGraph, play, resetAudioFailures, resumeLive, unlockAudioInGesture]);
 
   // Keep audio volume/mute in sync with state after mount.
   useEffect(() => {

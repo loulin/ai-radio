@@ -126,4 +126,18 @@ describe('ReportDialog', () => {
     expect(error).toBe('This connection has reached its limit for today. Please try again tomorrow.');
     expect(container.querySelector('[data-testid="report-success"]')).toBeNull();
   });
+
+  it('maps REPORT_RATE_LIMITED to the dedicated daily-limit copy', async () => {
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ title: 'Too many reports', status: 429, code: 'REPORT_RATE_LIMITED' }), { status: 429, headers: { 'Content-Type': 'application/json' } }));
+    await mount();
+    const select = container.querySelector<HTMLSelectElement>('[data-testid="report-reason"]') as HTMLSelectElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+      setter?.call(select, 'other');
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => { (container.querySelector('[data-testid="report-submit"]') as HTMLButtonElement).click(); await new Promise((resolve) => setTimeout(resolve, 5)); });
+    await waitFor(() => container.querySelector('[data-testid="report-error"]') !== null);
+    expect(container.querySelector('[data-testid="report-error"]')?.textContent).toBe('Too many reports from this connection today. Please try again tomorrow.');
+  });
 });

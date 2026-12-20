@@ -7,7 +7,7 @@
 | 项目 | 提交值 | 事实来源 |
 | :--- | :--- | :--- |
 | App 名 | `Midnight FM`（11 字符） | `ios/Runner/Info.plist` · `CFBundleDisplayName` |
-| Bundle ID | `com.midnightfm.aiRadio` | `ios/Runner.xcodeproj/project.pbxproj` |
+| Bundle ID | `org.lodejs.radio` | `ios/Runner.xcodeproj/project.pbxproj` |
 | 版本 | `1.0.0 (1)` | `app/pubspec.yaml`、`core/launch/launch_bootstrap.dart` |
 | 最低 iOS | 15.0 | `ios/Podfile`、`project.pbxproj` |
 | 设备 | 仅 iPhone，竖屏 | `TARGETED_DEVICE_FAMILY = 1`、`Info.plist`、`main.dart` |

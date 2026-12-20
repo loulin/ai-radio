@@ -229,4 +229,22 @@ describe('no match', () => {
     expect(view.trackTitle).toBeNull();
     expect(JSON.stringify(view)).not.toContain('NO_MATCH');
   });
+
+  it('stops polling on completed as well as scheduled and failed, and presents it as scheduled', () => {
+    const base = {
+      outcome: 'queued', request_id: 'r1', degraded: false, disabled_reason: null, message: '',
+      track: null, queue_position: 1, eta_seconds: 20, scheduled_start_at_ms: 1,
+      request: { id: 'r1', status: 'queued', prompt: 'x', queue_position: 1, eta_seconds: 20 },
+    };
+    const pending = response(base);
+    expect(shouldPollRequest(pending)).toBe(true);
+    for (const status of ['scheduled', 'completed', 'failed'] as const) {
+      const terminal = response({ ...base, request: { ...base.request, status } });
+      expect(shouldPollRequest(terminal)).toBe(false);
+    }
+    const completed = describeRequestOutcome(response({ ...base, request: { ...base.request, status: 'completed' }, track }));
+    expect(completed.scheduled).toBe(true);
+    expect(completed.title).toBe('Scheduled.');
+    expect(completed.trackTitle).toBe('Quiet Train');
+  });
 });

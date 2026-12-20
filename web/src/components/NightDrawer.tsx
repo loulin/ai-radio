@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { FOCUSABLE, isTopModalLayer, pushModalLayer, removeModalLayer, trapTabKey } from '../launch/modalLayer';
 
 interface NightDrawerProps {
   children: ReactNode;
@@ -6,20 +7,12 @@ interface NightDrawerProps {
   labelledBy?: string;
 }
 
-const FOCUSABLE = [
-  'a[href]',
-  'button:not([disabled])',
-  'input:not([disabled])',
-  'textarea:not([disabled])',
-  'select:not([disabled])',
-  '[tabindex]:not([tabindex="-1"])',
-].join(',');
-
 /** A focus-contained glass sheet that floats in from the edge of the room. */
 export function NightDrawer({ children, onClose, labelledBy = 'night-drawer-title' }: NightDrawerProps) {
   const sheetRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
+    const layer = pushModalLayer();
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const sheet = sheetRef.current;
     const autofocus = sheet?.querySelector<HTMLElement>('[data-drawer-autofocus]');
@@ -27,34 +20,23 @@ export function NightDrawer({ children, onClose, labelledBy = 'night-drawer-titl
     (autofocus ?? focusables[0] ?? sheet)?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      // A report dialog (or another modal) opened above the drawer owns the keyboard.
+      if (!isTopModalLayer(layer)) return;
       if (event.key === 'Escape') {
+        // A row overflow menu inside the sheet consumes Escape first and closes only itself.
+        if (sheet?.querySelector('[role="menu"]')) return;
         event.preventDefault();
         onClose();
         return;
       }
       if (event.key !== 'Tab' || !sheet) return;
-      const items = Array.from(sheet.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-        (element) => element.offsetParent !== null,
-      );
-      if (items.length === 0) {
-        event.preventDefault();
-        sheet.focus();
-        return;
-      }
-      const first = items[0];
-      const last = items[items.length - 1];
-      if (event.shiftKey && (document.activeElement === first || document.activeElement === sheet)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
+      trapTabKey(event, sheet);
     };
 
-    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('keydown', handleKeyDown, true);
+      removeModalLayer(layer);
       previous?.focus();
     };
   }, [onClose]);

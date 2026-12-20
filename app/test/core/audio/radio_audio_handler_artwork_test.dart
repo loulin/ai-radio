@@ -123,4 +123,53 @@ void main() {
       expect(handler.mediaItem.value?.title, isNot('Track C'));
     },
   );
+
+  test(
+    'a new track sharing an in-flight art name receives its artwork on completion',
+    () async {
+      final Directory temp = await Directory.systemTemp.createTemp(
+        'r5-art-shared-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final ProviderContainer container = ProviderContainer();
+      addTearDown(container.dispose);
+      final String firstId = 'track-art-shared-a';
+      final String artName = selectMediaArtName(firstId);
+      String secondId = '';
+      for (int i = 0; i < 100; i++) {
+        final String candidate = 'track-art-shared-b-$i';
+        if (selectMediaArtName(candidate) == artName) {
+          secondId = candidate;
+          break;
+        }
+      }
+      expect(secondId, isNotEmpty);
+      final Completer<ByteData> load = Completer<ByteData>();
+      int loadCalls = 0;
+      final RadioAudioHandler handler = RadioAudioHandler(
+        container: container,
+        temporaryDirectoryProvider: () async => temp,
+        assetLoader: (String key) {
+          loadCalls++;
+          return load.future;
+        },
+      );
+
+      handler.updateFromTimeline(_playingTrack(firstId, 'Track A'));
+      await _waitFor(() => handler.mediaItem.value?.title == 'Track A');
+      await _waitFor(() => loadCalls == 1);
+
+      handler.updateFromTimeline(_playingTrack(secondId, 'Track B'));
+      await _waitFor(() => handler.mediaItem.value?.title == 'Track B');
+      expect(loadCalls, 1, reason: 'same art name must share one load');
+      load.complete(ByteData.sublistView(Uint8List.fromList(<int>[9, 8, 7])));
+
+      await _waitFor(() => handler.mediaItem.value?.artUri != null);
+      expect(handler.mediaItem.value?.title, 'Track B');
+      expect(
+        handler.mediaItem.value!.artUri!.toFilePath(),
+        '${temp.path}/midnight_fm_$artName.jpg',
+      );
+    },
+  );
 }

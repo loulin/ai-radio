@@ -50,6 +50,29 @@ export function devBootstrapConfig(): {
   };
 }
 
+/** Builtin fallback compiled into production bundles; all values come from the build environment. */
+export function productionBootstrapConfig(): ReturnType<typeof devBootstrapConfig> {
+  const apiOrigin = trimOrigin(process.env.AI_RADIO_PUBLIC_API_ORIGIN ?? 'https://radio-api.lodejs.org');
+  const cdnOrigin = trimOrigin(process.env.AI_RADIO_PUBLIC_CDN_ORIGIN ?? 'https://radio-cdn.lodejs.org');
+  const webOrigin = trimOrigin(process.env.AI_RADIO_PUBLIC_WEB_ORIGIN ?? 'https://radio.lodejs.org');
+  return {
+    schema_version: 1,
+    api_origin: apiOrigin,
+    cdn_origin: cdnOrigin,
+    web_origin: webOrigin,
+    legal: {
+      privacy_url: `${webOrigin}/privacy`,
+      terms_url: `${webOrigin}/terms`,
+      support_email: process.env.AI_RADIO_SUPPORT_EMAIL ?? 'radio-support@lodejs.org',
+    },
+    min_supported_version: '1.0.0',
+    latest_version: '1.0.0',
+    maintenance: { enabled: false, message: '' },
+    fallback_playlist_url: `${cdnOrigin}/manifests/fallback.json`,
+    updated_at: '2026-12-19T00:00:00Z',
+  };
+}
+
 function bootstrapHandler(req: IncomingMessage, res: ServerResponse, next: () => void): void {
   const pathname = (req.url ?? '').split('?')[0];
   if (pathname !== '/bootstrap.json') {
@@ -77,8 +100,11 @@ function launchBootstrapPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react(), launchBootstrapPlugin()],
+  define: {
+    __LAUNCH_BUILTIN_BOOTSTRAP__: JSON.stringify(command === 'serve' ? devBootstrapConfig() : productionBootstrapConfig()),
+  },
   server: {
     host: '127.0.0.1',
     port: 3320,
@@ -101,4 +127,4 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
   },
-});
+}));

@@ -319,10 +319,6 @@ export type RequestOutcome = 'library_match' | 'queued' | 'no_match';
 
 export interface PromptSongRequestPayload {
   prompt: string;
-  vocal_style?: string;
-  language?: string;
-  target_duration_sec?: number;
-  wait_policy?: 'wait' | 'old_first';
 }
 
 /** Requesting an existing library track schedules it directly via the fair next-slot path. */
@@ -556,6 +552,7 @@ const ERROR_COPY: Record<string, string> = {
   FLAGS_VERSION_CONFLICT: 'Something changed while we were saving. Please try again.',
   INTERNAL_ERROR: 'Something went wrong on our side. Please try again.',
   INVALID_RESPONSE: 'The station sent something unexpected. Please try again.',
+  REPORT_RATE_LIMITED: 'Too many reports from this connection today. Please try again tomorrow.',
 };
 
 export function friendlyErrorCopy(error: unknown, t: Translate = sourceTranslate): string {

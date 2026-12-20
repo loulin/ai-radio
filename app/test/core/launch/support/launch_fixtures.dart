@@ -46,7 +46,6 @@ Map<String, dynamic> configJson({
   bool radioPlayback = true,
   bool textSongRequest = true,
   String textSongRequestMode = 'library_match',
-  int maxPerTokenPerDay = 5,
   bool liveSongGeneration = false,
   bool workerOnline = false,
   bool reportButton = true,
@@ -71,7 +70,6 @@ Map<String, dynamic> configJson({
       'text_song_request': <String, dynamic>{
         'enabled': textSongRequest,
         'mode': textSongRequestMode,
-        'max_per_token_per_day': maxPerTokenPerDay,
       },
       'live_song_generation': <String, dynamic>{
         'enabled': liveSongGeneration,

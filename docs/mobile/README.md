@@ -68,7 +68,7 @@ Midnight FM 是一档 AI 生成内容的深夜直播电台（lean overseas launc
 
 ## 5. 事实源与验证边界
 
-2026-12-19 最终复核已运行 `flutter analyze --no-pub`（无问题）和 `flutter test --no-pub`（**240 passed**）；Web 测试 21 个文件 / 174 项通过、`pnpm typecheck` 通过。以下为仓库内可复跑的验证资产（在其他开发机请自行重跑）：
+2026-12-19 最终复核已运行 `flutter analyze --no-pub`（无问题）和 `flutter test --no-pub`（**256 passed**）；Web 测试 21 个文件 / 197 项通过、`pnpm typecheck` 通过。以下为仓库内可复跑的验证资产（在其他开发机请自行重跑）：
 
 | 验证资产 | 覆盖 |
 | :--- | :--- |

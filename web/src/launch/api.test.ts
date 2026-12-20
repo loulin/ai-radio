@@ -136,13 +136,13 @@ describe('library parsing', () => {
 });
 
 describe('song request client', () => {
-  it('posts to /v1/requests with credentials, idempotency key, client header and optional fields', async () => {
+  it('posts to /v1/requests with credentials, idempotency key, client header and prompt only', async () => {
     let captured: { url: string; init: RequestInit | undefined } | undefined;
     const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
       captured = { url: String(input), init };
       return jsonResponse(songResponse);
     }) as typeof fetch;
-    const response = await submitSongRequest('http://127.0.0.1:3300', { prompt: 'last train home', vocal_style: 'warm', target_duration_sec: 120 }, 'idem-1', fetchImpl);
+    const response = await submitSongRequest('http://127.0.0.1:3300', { prompt: 'last train home' }, 'idem-1', fetchImpl);
     expect(response.outcome).toBe('library_match');
     expect(response.track?.title).toBe('Quiet Train');
     expect(captured?.url).toBe('http://127.0.0.1:3300/v1/requests');
@@ -151,7 +151,7 @@ describe('song request client', () => {
     const headers = new Headers(captured?.init?.headers);
     expect(headers.get('Idempotency-Key')).toBe('idem-1');
     expect(headers.get('X-Radio-Client')).toBe('web');
-    expect(JSON.parse(String(captured?.init?.body))).toEqual({ prompt: 'last train home', vocal_style: 'warm', target_duration_sec: 120 });
+    expect(JSON.parse(String(captured?.init?.body))).toEqual({ prompt: 'last train home' });
   });
 
   it('surfaces a ProblemDetails error as ApiError', async () => {

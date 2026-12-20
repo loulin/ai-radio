@@ -15,13 +15,22 @@ abstract interface class JustAudioPlayerDriver {
   Stream<Duration> get positionStream;
   Stream<Duration?> get durationStream;
   Stream<PlayerException> get errorStream;
+  Stream<int?> get currentIndexStream;
+  int? get currentIndex;
 
   Future<void> setVolume(double volume);
   Future<void> setUrl(String url);
+  Future<void> setUrls(
+    List<String> urls, {
+    int initialIndex = 0,
+    Duration? initialPosition,
+  });
+  Future<bool> replaceUpcomingUrls(int fromIndex, List<String> urls);
   Future<void> play();
   Future<void> pause();
   Future<void> stop();
   Future<void> seek(Duration position);
+  Future<void> seekToNext();
   Future<void> dispose();
 }
 
@@ -33,6 +42,103 @@ abstract interface class JustAudioSessionDriver {
   Future<void> configure(AudioSessionConfiguration configuration);
   Future<bool> setActive(bool active);
 }
+
+/// Transactional tail replacement over a mutable playlist.
+///
+/// The new tail is appended before old items are removed. Every awaited
+/// platform mutation is bracketed by a native current-index check; conflicts or
+/// platform failures restore the old tail and roll back the appended items so
+/// an index that advanced mid-operation is never deleted. Exposed for tests.
+@visibleForTesting
+Future<bool> replaceUpcomingInPlaylist<T>({
+  required List<T> Function() readItems,
+  required int? Function() readCurrentIndex,
+  required Future<void> Function(List<T> items) addItems,
+  required Future<void> Function(int index) removeItemAt,
+  required Future<void> Function(int start, int end) removeRange,
+  required Future<void> Function(int index, T item) insertItemAt,
+  required int fromIndex,
+  required List<T> added,
+}) async {
+  final List<T> original = List<T>.of(readItems());
+  final int oldLen = original.length;
+  final int expectedCurrentIndex = fromIndex - 1;
+  if (expectedCurrentIndex < 0 || expectedCurrentIndex >= oldLen) {
+    return false;
+  }
+  bool indexStillExpected() => readCurrentIndex() == expectedCurrentIndex;
+  if (!indexStillExpected()) return false;
+
+  // Restore from the original snapshot rather than relying on a log populated
+  // after awaits: just_audio removes the Dart child before awaiting the native
+  // call, so removeItemAt can remove the item and still throw. At every point
+  // the live list is original-prefix + maybe added tail.
+  Future<void> restoreOriginal() async {
+    try {
+      final List<T> current = readItems();
+      int prefix = 0;
+      while (prefix < oldLen &&
+          prefix < current.length &&
+          current[prefix] == original[prefix]) {
+        prefix++;
+      }
+      for (int index = prefix; index < oldLen; index++) {
+        await insertItemAt(index, original[index]);
+      }
+      final int afterRestoreLen = readItems().length;
+      if (afterRestoreLen > oldLen) {
+        final int? current = readCurrentIndex();
+        if (current != null && current >= oldLen) {
+          // Never delete an item the native player already advanced to while
+          // rolling back; leave the extra tail for the controller to reconcile.
+          return;
+        }
+        await removeRange(oldLen, afterRestoreLen);
+      }
+    } catch (_) {
+      // Best effort; the controller reconciles via the native index event.
+    }
+  }
+
+  if (added.isNotEmpty) {
+    try {
+      await addItems(added);
+    } catch (_) {
+      await restoreOriginal();
+      rethrow;
+    }
+  }
+  if (!indexStillExpected()) {
+    await restoreOriginal();
+    return false;
+  }
+  if (fromIndex >= oldLen) return true;
+
+  try {
+    for (int index = oldLen - 1; index >= fromIndex; index--) {
+      if (!indexStillExpected()) {
+        await restoreOriginal();
+        return false;
+      }
+      await removeItemAt(index);
+      if (index == fromIndex) {
+        // The final removal already produced [original prefix, added tail].
+        // If the native player auto-advanced during that await, its new index
+        // now points into the added tail and must NOT be rolled back/deleted.
+        return true;
+      }
+      if (!indexStillExpected()) {
+        await restoreOriginal();
+        return false;
+      }
+    }
+  } catch (_) {
+    await restoreOriginal();
+    rethrow;
+  }
+  return true;
+}
+
 
 class _SystemJustAudioPlayerDriver implements JustAudioPlayerDriver {
   _SystemJustAudioPlayerDriver()
@@ -56,6 +162,12 @@ class _SystemJustAudioPlayerDriver implements JustAudioPlayerDriver {
   Stream<PlayerException> get errorStream => _player.errorStream;
 
   @override
+  Stream<int?> get currentIndexStream => _player.currentIndexStream;
+
+  @override
+  int? get currentIndex => _player.currentIndex;
+
+  @override
   Future<void> setVolume(double volume) => _player.setVolume(volume);
 
   @override
@@ -63,6 +175,34 @@ class _SystemJustAudioPlayerDriver implements JustAudioPlayerDriver {
     await _player.setUrl(url);
   }
 
+  @override
+  Future<void> setUrls(
+    List<String> urls, {
+    int initialIndex = 0,
+    Duration? initialPosition,
+  }) async {
+    await _player.setAudioSources(
+      urls.map((String url) => AudioSource.uri(Uri.parse(url))).toList(),
+      initialIndex: initialIndex,
+      initialPosition: initialPosition,
+    );
+  }
+
+  @override
+  Future<bool> replaceUpcomingUrls(int fromIndex, List<String> urls) {
+    return replaceUpcomingInPlaylist<AudioSource>(
+      readItems: () => List<AudioSource>.of(_player.audioSources),
+      readCurrentIndex: () => _player.currentIndex,
+      addItems: _player.addAudioSources,
+      removeItemAt: _player.removeAudioSourceAt,
+      removeRange: _player.removeAudioSourceRange,
+      insertItemAt: _player.insertAudioSource,
+      fromIndex: fromIndex,
+      added: urls
+          .map((String url) => AudioSource.uri(Uri.parse(url)))
+          .toList(growable: false),
+    );
+  }
   @override
   Future<void> play() => _player.play();
 
@@ -74,6 +214,9 @@ class _SystemJustAudioPlayerDriver implements JustAudioPlayerDriver {
 
   @override
   Future<void> seek(Duration position) => _player.seek(position);
+
+  @override
+  Future<void> seekToNext() => _player.seekToNext();
 
   @override
   Future<void> dispose() => _player.dispose();
@@ -131,6 +274,13 @@ class JustAudioTimelineEventMapper {
     _completedLatched = false;
     _errorLatched = false;
     _ownPauseExpected = true;
+  }
+
+  /// Resets completion latch when the native queue advances to the next item.
+  void onQueueIndexChanged() {
+    _completionArmed = true;
+    _completedLatched = false;
+    _errorLatched = false;
   }
 
   /// Marks a pause requested by this port rather than by the system.
@@ -206,6 +356,8 @@ class JustAudioTimelinePort implements TimelineAudioPort {
       StreamController<Duration>.broadcast();
   final StreamController<TimelineAudioEvent> _events =
       StreamController<TimelineAudioEvent>.broadcast();
+  final StreamController<int?> _currentIndices =
+      StreamController<int?>.broadcast();
   final List<StreamSubscription<dynamic>> _subscriptions =
       <StreamSubscription<dynamic>>[];
   final JustAudioTimelineEventMapper _mapper = JustAudioTimelineEventMapper();
@@ -213,9 +365,20 @@ class JustAudioTimelinePort implements TimelineAudioPort {
   JustAudioSessionDriver? _session;
   Future<void>? _initialization;
   Future<void>? _disposal;
+  Future<void> _queueMutationChain = Future<void>.value();
   bool _disposed = false;
   double _volume = 1.0;
   bool _ducked = false;
+  int _activeQueueIndex = 0;
+
+  /// Monotonic media-command generation. pause/new load advance it so a late
+  /// completion from an older load/seek/play continuation cannot reach the
+  /// shared player after a newer command owns it.
+  int _generation = 0;
+  int _loadedGeneration = -1;
+
+  bool _isCurrentGeneration(int generation) =>
+      !_disposed && generation == _generation;
 
   void _addEvent(TimelineAudioEvent event) {
     if (!_disposed && !_events.isClosed) _events.add(event);
@@ -239,6 +402,8 @@ class JustAudioTimelinePort implements TimelineAudioPort {
 
   Future<void> _pauseFromSystem() async {
     if (_disposed) return;
+    _generation++;
+    _loadedGeneration = 0;
     try {
       await _player.pause();
     } catch (_) {
@@ -335,6 +500,16 @@ class JustAudioTimelinePort implements TimelineAudioPort {
     _subscriptions.add(
       _player.errorStream.listen(_emitError, onError: _emitError),
     );
+    _subscriptions.add(
+      _player.currentIndexStream.listen((int? index) {
+        if (_disposed || _loadedGeneration != _generation) return;
+        if (index != null && index != _activeQueueIndex) {
+          _activeQueueIndex = index;
+          _mapper.onQueueIndexChanged();
+        }
+        if (!_currentIndices.isClosed) _currentIndices.add(index);
+      }, onError: _emitError),
+    );
   }
 
   @override
@@ -347,10 +522,22 @@ class JustAudioTimelinePort implements TimelineAudioPort {
   Stream<TimelineAudioEvent> get eventStream => _events.stream;
 
   @override
+  Stream<int?> get currentIndexStream => _currentIndices.stream;
+
+  @override
+  int? get currentIndex => _player.currentIndex;
+
+  @override
   Future<void> load(String url, {double volume = 1.0}) async {
     if (_disposed) return;
+    final int generation = ++_generation;
+    _loadedGeneration = 0;
+    _activeQueueIndex = 0;
     await _ensureInitialized();
-    if (_disposed) return;
+    await _queueMutationChain;
+    if (!_isCurrentGeneration(generation)) {
+      throw const TimelineAudioCancelled('load');
+    }
     _volume = volume.clamp(0.0, 1.0).toDouble();
     _ducked = false;
     _mapper.resetForLoad();
@@ -358,27 +545,175 @@ class JustAudioTimelinePort implements TimelineAudioPort {
       // just_audio keeps `playing == true` after completion and would
       // auto-start the next source in setUrl. Stop the old source first so
       // the new track only starts on an explicit [play] call.
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('load');
+      }
       await _player.stop();
-      if (_disposed) return;
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('load');
+      }
       await _player.setVolume(_volume);
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('load');
+      }
       await _player.setUrl(url);
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('load');
+      }
+      _loadedGeneration = generation;
     } catch (error) {
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('load');
+      }
       _emitError(error);
       rethrow;
     }
   }
 
   @override
+  Future<void> loadQueue(
+    List<String> urls, {
+    double volume = 1.0,
+    Duration? initialPosition,
+  }) async {
+    if (_disposed) return;
+    if (urls.isEmpty) {
+      throw ArgumentError.value(urls, 'urls', 'must not be empty');
+    }
+    final int generation = ++_generation;
+    _loadedGeneration = 0;
+    _activeQueueIndex = 0;
+    await _ensureInitialized();
+    // Let any already-started playlist mutation finish before replacing the
+    // whole source list so the native platform cannot interleave the two.
+    await _queueMutationChain;
+    if (!_isCurrentGeneration(generation)) {
+      throw const TimelineAudioCancelled('loadQueue');
+    }
+    _volume = volume.clamp(0.0, 1.0).toDouble();
+    _ducked = false;
+    _mapper.resetForLoad();
+    try {
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('loadQueue');
+      }
+      await _player.stop();
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('loadQueue');
+      }
+      await _player.setVolume(_volume);
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('loadQueue');
+      }
+      await _player.setUrls(
+        urls,
+        initialIndex: 0,
+        initialPosition: initialPosition,
+      );
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('loadQueue');
+      }
+      _loadedGeneration = generation;
+    } catch (error) {
+      if (!_isCurrentGeneration(generation)) {
+        throw const TimelineAudioCancelled('loadQueue');
+      }
+      _emitError(error);
+      rethrow;
+    }
+  }
+
+  @override
+  Future<bool> replaceUpcoming(
+    List<String> urls, {
+    required int expectedCurrentIndex,
+  }) {
+    if (_disposed) return Future<bool>.value(false);
+    final int generation = _generation;
+    final Future<bool> next = _queueMutationChain.then((_) async {
+      if (!_isCurrentGeneration(generation) ||
+          _loadedGeneration != generation) {
+        return false;
+      }
+      final int anchorIndex = _player.currentIndex ?? _activeQueueIndex;
+      if (anchorIndex != expectedCurrentIndex) return false;
+      final bool applied = await _player.replaceUpcomingUrls(
+        expectedCurrentIndex + 1,
+        urls,
+      );
+      if (!applied) return false;
+      if (!_isCurrentGeneration(generation) ||
+          _loadedGeneration != generation ||
+          (_player.currentIndex ?? _activeQueueIndex) !=
+              expectedCurrentIndex) {
+        return false;
+      }
+      return true;
+    });
+    _queueMutationChain = next.then<void>(
+      (_) {},
+      onError: (Object _) {},
+    );
+    return next;
+  }
+
+  @override
+  Future<void> advanceToNextQueueItem() {
+    if (_disposed) return Future<void>.value();
+    final int generation = _generation;
+    final Future<void> next = _queueMutationChain.then((_) async {
+      if (!_isCurrentGeneration(generation) ||
+          _loadedGeneration != generation) {
+        return;
+      }
+      final int? before = _player.currentIndex;
+      await _player.seekToNext();
+      if (before != null &&
+          _player.currentIndex == before &&
+          _isCurrentGeneration(generation) &&
+          _loadedGeneration == generation) {
+        // Let just_audio's currentIndexSubject propagate the native advance
+        // before a queued replaceUpcoming reads its anchorIndex.
+        try {
+          await _player.currentIndexStream
+              .firstWhere((int? index) => index != before)
+              .timeout(const Duration(milliseconds: 500));
+        } catch (_) {
+          // No next item or no index event; the caller still reconciles via
+          // port.currentIndex and the normal boundary recovery path.
+        }
+      }
+    });
+    _queueMutationChain = next.then<void>(
+      (_) {},
+      onError: (Object _) {},
+    );
+    return next;
+  }
+
+  @override
   Future<void> play() async {
     if (_disposed) return;
+    final int generation = _generation;
     await _ensureInitialized();
-    if (_disposed) return;
+    if (!_isCurrentGeneration(generation) || _loadedGeneration != generation) {
+      throw const TimelineAudioCancelled('play');
+    }
     final JustAudioSessionDriver? session = _session;
     if (session == null) {
       throw StateError('Audio session unavailable');
     }
     final bool activated = await session.setActive(true);
-    if (_disposed) return;
+    if (!_isCurrentGeneration(generation) || _loadedGeneration != generation) {
+      // A newer load/pause owns the player now. If no newer source has loaded,
+      // release an activation that completed after that transition.
+      if (activated &&
+          _isCurrentGeneration(generation) == false &&
+          _loadedGeneration == 0) {
+        await _releaseSession();
+      }
+      throw const TimelineAudioCancelled('play');
+    }
     if (!activated) {
       throw StateError('Audio session activation denied');
     }
@@ -402,6 +737,8 @@ class JustAudioTimelinePort implements TimelineAudioPort {
   @override
   Future<void> pause() async {
     if (_disposed) return;
+    _generation++;
+    _loadedGeneration = 0;
     _mapper.expectOwnPause();
     try {
       await _player.pause();
@@ -413,7 +750,14 @@ class JustAudioTimelinePort implements TimelineAudioPort {
   @override
   Future<void> seek(Duration position) async {
     if (_disposed) return;
+    final int generation = _generation;
+    if (!_isCurrentGeneration(generation) || _loadedGeneration != generation) {
+      throw const TimelineAudioCancelled('seek');
+    }
     await _player.seek(position);
+    if (!_isCurrentGeneration(generation) || _loadedGeneration != generation) {
+      throw const TimelineAudioCancelled('seek');
+    }
   }
 
   @override
@@ -425,6 +769,8 @@ class JustAudioTimelinePort implements TimelineAudioPort {
 
   Future<void> _disposeInternal() async {
     _disposed = true;
+    _generation++;
+    _loadedGeneration = 0;
     try {
       await _player.stop();
     } catch (_) {
@@ -443,6 +789,7 @@ class JustAudioTimelinePort implements TimelineAudioPort {
       await _positions.close();
       await _durations.close();
       await _events.close();
+      await _currentIndices.close();
     } catch (_) {
       // Stream shutdown is best-effort.
     }

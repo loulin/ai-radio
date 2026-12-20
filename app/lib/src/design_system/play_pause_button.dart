@@ -50,6 +50,7 @@ class PlayPauseButton extends StatelessWidget {
       button: true,
       enabled: !disabled,
       label: accessibleLabel,
+      onTap: disabled ? null : onPressed,
       child: ExcludeSemantics(
         child: Material(
           color: RadioTokens.ivory,

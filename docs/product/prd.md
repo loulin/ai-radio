@@ -99,7 +99,7 @@
 
 - 客户端安全默认将高成本能力设为关闭（`launch_flags.dart:421-474`）。配置未加载或失败也不会开启这些能力。
 - 开关字段本身不会创建 UI。lean-launch 只消费上表列出的入口；打开 `voice_call_in` 不会出现麦克风。
-- `text_song_request.max_per_token_per_day`（默认 5）是契约字段；当前服务端请求路径未消费该计数器。发布前需补齐或移除（见 `11`）。
+- 文本点歌只使用每 IP 每日 20 次的限额；不为曲库匹配另设 per-guest 配额。
 - 静默刷新：冷启动先展示缓存并后台重校验；前台约每 `max(ttl, 60s)` 秒；失败退避 5→15→30→60s（带抖动）；回前台立即刷新；切后台暂停定时器（`launch_flags.dart:839-949`）。界面不出现「同步配置」操作。
 
 ### 3.3 明确不在 lean-launch 发布（NOT in current launch）
@@ -232,8 +232,6 @@
 - [ ] 配置/离线：冷启动用缓存；失败退避不闪 loading；回前台立即刷新；bootstrap/config 失败不崩溃、不开高成本能力。
 - [ ] 媒体/后台：Now Playing metadata 与当前曲目/来源同步；Remote Play/Pause 走 strict-live；seek/skip 被忽略；缓冲/重连保持播放意图；暂停/睡眠到期后任何回调都不能自动开播；真机验证通过（Pixel 8 / Android 17 的媒体键、FGS、wake lock 已有 2026-12-19 记录；实体耳机/蓝牙与物理 iPhone 仍为人工未验证项）。
 - [ ] 无 analytics SDK；无假在线人数；无已退役入口。
-- [ ] 文档一致性：`max_per_token_per_day` 的契约/实际行为一致（见 `11`）。
-
 ## 11. 已知缺口与建议开放问题
 
 > 这些是 lean-launch 实现的边界，不是已实现功能。不要写进对外能力宣传。
@@ -245,18 +243,18 @@
 
 **产品与文案不一致**
 
-3. **Web 与 Native 信息架构/细节不一致**：Native 是 3 tabs + modal sheets；Web 是 On Air 主舞台 + Request/Library/Settings drawer、无底部 tabs。Native 记住 Welcome，Web 不记住。Native Recent 阈值 5s，Web 3s。Web Request 保留可选 `More options`（Style or voice / Language / Length）与不同快捷想法；Native Request 只有 prompt。Web 有音量滑杆，Native 只有 mute。Web Settings/Legal 文案与版本显示方式不同。需要决定统一，或长期标注平台差异。
+3. **Web 与 Native 信息架构/细节不一致**：Native 是 3 tabs + modal sheets；Web 是 On Air 主舞台 + Request/Library/Settings drawer、无底部 tabs。Native 记住 Welcome，Web 不记住。Native Recent 阈值 5s，Web 3s。Web 有音量滑杆，Native 只有 mute。Web Settings/Legal 文案与版本显示方式不同。需要决定统一，或长期标注平台差异。
 4. **Request 公开广播提醒**：Native 在启用 Request 时于输入框上方显示 `Your request may shape the public broadcast. Please don't include personal details.`；Web drawer 保留自身提示。后续改文案时两处要同步审查。
 5. **已关闭（2026-12-19）**：旧 host/voice 措辞已清理。Settings 与 Legal 只描述 AI 生成的音乐、歌词与字幕，并明确本版本不提供 voice call-in 或麦克风录音、不请求麦克风访问。
 6. **版本号硬编码**：Native Settings 显示 `Version 1.0.0 (1)`，来自 `launchAppVersion` 常量而非构建号；发布前对齐。
 7. **曲库内容/语义检索**：当前是词表 + 受控标签 + 同义词打分（`library-match.ts`），不是 embedding；Library total 可能很大；曲库含多语言演唱与旧元数据；无人工听审、无歌词/来源说明。需要团队做抽听、标签清理、阈值管理和旧曲去留决策。
-8. **`text_song_request.max_per_token_per_day` 未消费**：默认 5 只是配置字段；当前还看到 per-IP 请求限流 20/日。要么实现 per-guest 计数并补错误文案，要么删字段。
-9. **举报/审核**：无用户可见审核台；服务端 `launch_reports` 停在 `received`；内部下架接口存在但无流程/SLA 说明。API 支持 `request_id` 举报，但 lean-launch UI 只传 `track_id`。需要明确谁审、多久处理、理由与恢复。
-10. **音乐封面**：Now Playing 用本地 3 张按 track id 确定性选出的氛围图（`selectMediaArtName`）；API 无 per-track artwork 字段，不是真实封面。
-11. **无歌词 / 无队列页 / 无在线人数 / 无社交**：均为已知产品缺口；「Up next」只有标题。
-12. **年龄/儿童合规**：18+ 仅脚注与法律文本、无实际年龄验证；目标地区商店分级与隐私合规需法务确认。
-13. **本地库局部显示**：从 On Air 收藏/最近写入的 `SavedTrack` 无 `trackNo`，UI 仍会拼出 `#0`（`launch_library_view.dart` 用 `track.trackNo`；`SavedTrack.fromTimeline` 未提供）。需隐藏无序号行或补全 metadata。
-14. **无障碍与性能指标**：没有完整 WCAG 审计，没有性能/延迟/容量 SLA。需单独定义，不在当前 PRD 编造。
+8. **举报/审核**：无用户可见审核台；服务端 `launch_reports` 停在 `received`；内部下架接口存在但无流程/SLA 说明。API 支持 `request_id` 举报，但 lean-launch UI 只传 `track_id`。需要明确谁审、多久处理、理由与恢复。
+9. **音乐封面**：Now Playing 用本地 3 张按 track id 确定性选出的氛围图（`selectMediaArtName`）；API 无 per-track artwork 字段，不是真实封面。
+10. **无歌词 / 无队列页 / 无在线人数 / 无社交**：均为已知产品缺口；「Up next」只有标题。
+11. **年龄/儿童合规**：18+ 仅脚注与法律文本、无实际年龄验证；目标地区商店分级与隐私合规需法务确认。
+12. **无障碍与性能指标**：没有完整 WCAG 审计，没有性能/延迟/容量 SLA。需单独定义，不在当前 PRD 编造。
+13. **实时生成非默认路径**：默认关闭且不参与 library-first 匹配；显式开启时仍使用旧 `RadioDirectorService` 的生成队列桥，未包含在本快照的并发/故障恢复验证中。
+14. **静态 CDN 导出**：手工导出并上传到静态 CDN/R2 的音频与清单不会随动态 takedown 自动失效；使用静态分发时需要另做版本化 URL 或 purge 流程。
 
 ## 12. 证据索引
 

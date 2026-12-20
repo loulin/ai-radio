@@ -33,14 +33,14 @@ export function parseShareTrackParam(search: string): string | null {
   try {
     const value = new URLSearchParams(search).get('track');
     const trimmed = value?.trim() ?? '';
-    return trimmed ? trimmed : null;
+    return trimmed ? trimmed.toLowerCase() : null;
   } catch {
     return null;
   }
 }
 
 export function buildTrackShareUrl(webOrigin: string, trackId: string): string {
-  return `${webOrigin.replace(/\/+$/, '')}/?track=${encodeURIComponent(trackId)}`;
+  return `${webOrigin.replace(/\/+$/, '')}/?track=${encodeURIComponent(trackId.trim().toLowerCase())}`;
 }
 
 function defaultNavigator(): ShareNavigator | undefined {

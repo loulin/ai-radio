@@ -2,7 +2,7 @@
 
 > **状态**：lean-launch · 截至 2026-12-19。
 > **范围**：`lib/main.dart` 挂载的 `LaunchRadioApp` / `LaunchShell`，对应 `features/launch/`、`core/launch/`、`core/audio/radio_audio_handler.dart` 的当前行为。UI 结构、token 与文案见 [UI 设计规范](./ui-spec.md)；产品范围见 [PRD](../product/prd.md) 与 [交互规范](../product/interaction-spec.md)。
-> **约定**：`已验证` = 仓库测试有断言（2026-12-19 快照 `flutter test --no-pub` 240 passed）；`设计基线` = 规范要求但无 launch 专用断言；`TBD` = 未确认。任何开发机请自行重跑测试。
+> **约定**：`已验证` = 仓库测试有断言（2026-12-19 快照 `flutter test --no-pub` 256 passed）；`设计基线` = 规范要求但无 launch 专用断言；`TBD` = 未确认。任何开发机请自行重跑测试。
 
 ## 1. 体验原则
 
@@ -204,7 +204,7 @@ error --15s 定时 / Try again--> loading → …
 - **播放中断 / port 报错**：`Reconnecting…`，重试 2 次；失败 → fallback。
 - **服务器 gate**（maintenance / playback disabled / feature disabled 503）：`Off air`；状态点 danger；错误块；每 15 秒自动 retry；`Try again` 可立即试。
 - **不可恢复的 port / 加载错误**：`error`；没有播放意图；Play 按钮不出现（错误块只有 `Try again`）。
-- **前台 stall watchdog**：app 在前台并收到过真实 port position 后 7 秒没有推进 → 重新取 now 并校正。后台暂停这个 watchdog（避免 iOS 锁屏无位置事件时误判），但边界 timer 与原生事件仍在。
+- **前台 stall watchdog**：app 在前台并收到过真实 port position 后 7 秒没有推进 → 重新取 now 并校正。后台暂停这个 watchdog（避免 iOS 锁屏无位置事件时误判）；后台由原生队列继续播放，原生 `currentIndex` / completed / error 事件仍驱动状态，边界 timer 只作队列 watchdog。
 
 ## 6. Request（文字点歌）流程
 
@@ -275,7 +275,7 @@ error --15s 定时 / Try again--> loading → …
 - 存储：SharedPreferences `ai_radio_local_favourites_v1` / `ai_radio_local_recent_v1`，JSON 数组；解析时逐项校验，损坏条目跳过，重复 id 去重。
 - 切换 heart 时：Liked 立即添加或移除；新添加排最前。本设备数据 best-effort 写入；内存状态为准。
 - Recent：曲目实际 `isPlaying` 且 `hasTrack` 连续满 5 秒才加入；同一 id 去重并移到最前；最多 20 条；暂停 / 换曲重置计数。
-- 空态见 ui-spec §7.4；本地行复用同一行组件，但缺失的 trackNo 显示 `#0`。
+- 空态见 ui-spec §7.4；本地行复用同一行组件，缺失的 trackNo 不显示序号。
 
 ## 8. 睡眠定时流程
 
@@ -340,8 +340,8 @@ error --15s 定时 / Try again--> loading → …
 - **远程控制**：`play()` → idle 时 `start()`，paused 时 `resume()`（fresh now），error 时 `retry()`，其余忽略；`pause()` → `pause()`；`stop()` → `pause()` 后 stop。`seek` / `skipToNext` / `skipToPrevious` 空实现；`systemActions` 为空。
 - **processing state**：error → error；busy → buffering；有曲目 → ready；否则 idle。播放意图 `playing = isPlaying || (isBusy && hasTrack)`（见 I10）。
 - **中断**：audio focus 丢失 / 外部 pause → port pause 事件 → `paused`；不会自动恢复（用户必须再按 Play）。App pause → `flags.onAppPaused()`（停 timer）、`timeline.onAppBackgrounded()`（暂停 stall watchdog）；resume → `flags.onAppResumed()` 刷 config、`timeline.onAppResumed()`。
-- **跨曲目 / 锁屏**：边界 timer 与原生 completion 事件不依赖前台 UI ticker；设备证据显示 Android 锁屏跨边界、iOS 模拟器锁屏跨边界通过（round5 report）。
-- **通知**：Android `audio_service` 使用通知 channel `com.midnightfm.ai_radio.playback`、`androidNotificationOngoing = true`、`androidStopForegroundOnPause = true`。
+- **跨曲目 / 锁屏**：有后续可播曲目时，当前与后续曲目提前装入原生队列，正常情况由系统原生切到下一项并经 `currentIndex` 事件刷新状态与锁屏元数据。物理 iPhone 锁屏下 AVQueuePlayer 可能到达曲末却不自动推进，边界 watchdog 会在 +2.5 s 检查 `currentIndex`（上限按当前曲目原生上报时长校准，换曲重置），未推进时对同一原生队列调用 `seekToNext` 促使续播，不停止/重建播放器；无后续项时保留边界 timer 与原生 completion 事件。iOS 锁屏行为必须以物理 iPhone 回归为准，模拟器与 fake timer 单测不能证明后台续播。
+- **通知**：Android `audio_service` 使用通知 channel `org.lodejs.radio.playback`、`androidNotificationOngoing = true`、`androidStopForegroundOnPause = true`。
 
 ## 11. 反馈与错误策略
 

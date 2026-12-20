@@ -28,6 +28,8 @@ export interface FallbackPlayback {
   endsAtMs: number;
   cycleStartMs: number;
   cycleIndex: number;
+  /** Milliseconds from the queried instant until this track actually starts (0 inside a track). */
+  waitMs: number;
 }
 
 export function parseFallbackManifest(raw: unknown): FallbackManifest | null {
@@ -96,15 +98,16 @@ export function fallbackPlaybackAt(manifest: FallbackManifest, atMs: number): Fa
     const start = cursor;
     const end = start + duration;
     if (cycleOffset < end) {
-      return {
-        index,
-        track,
-        offsetSec: (cycleOffset - start) / 1000,
-        startedAtMs: cycleStartMs + start,
-        endsAtMs: cycleStartMs + end,
-        cycleStartMs,
-        cycleIndex,
-      };
+        return {
+          index,
+          track,
+          offsetSec: (cycleOffset - start) / 1000,
+          startedAtMs: cycleStartMs + start,
+          endsAtMs: cycleStartMs + end,
+          cycleStartMs,
+          cycleIndex,
+          waitMs: 0,
+        };
     }
     cursor = end + manifest.gap_ms;
     if (cycleOffset < cursor) {
@@ -120,6 +123,7 @@ export function fallbackPlaybackAt(manifest: FallbackManifest, atMs: number): Fa
           endsAtMs: cycleStartMs + cursor + trackDurationMs(next),
           cycleStartMs,
           cycleIndex,
+          waitMs: Math.max(0, cycleStartMs + cursor - atMs),
         };
       }
       // Trailing gap: wrap to the first track of the next cycle.
@@ -132,6 +136,7 @@ export function fallbackPlaybackAt(manifest: FallbackManifest, atMs: number): Fa
         endsAtMs: cycleStartMs + total + trackDurationMs(first),
         cycleStartMs: cycleStartMs + total,
         cycleIndex: cycleIndex + 1,
+        waitMs: Math.max(0, cycleStartMs + total - atMs),
       };
     }
   }
@@ -145,6 +150,7 @@ export function fallbackPlaybackAt(manifest: FallbackManifest, atMs: number): Fa
     endsAtMs: manifest.epoch_ms + (cycleIndex + 1) * total + trackDurationMs(first),
     cycleStartMs: manifest.epoch_ms + (cycleIndex + 1) * total,
     cycleIndex: cycleIndex + 1,
+    waitMs: 0,
   };
 }
 

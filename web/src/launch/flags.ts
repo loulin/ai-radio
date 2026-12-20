@@ -9,7 +9,7 @@ import {
 } from './bootstrap';
 
 export interface RadioPlaybackFlag { enabled: boolean }
-export interface TextSongRequestFlag { enabled: boolean; mode: string; max_per_token_per_day: number }
+export interface TextSongRequestFlag { enabled: boolean; mode: string }
 export interface LiveSongGenerationFlag {
   enabled: boolean;
   worker_online: boolean;
@@ -85,7 +85,7 @@ export interface LaunchConfig {
 /** Safe default matching the frozen contract: all high-cost capabilities are off. */
 export const DEFAULT_FLAGS: LaunchFlags = {
   radio_playback: { enabled: true },
-  text_song_request: { enabled: true, mode: 'library_match', max_per_token_per_day: 5 },
+  text_song_request: { enabled: true, mode: 'library_match' },
   live_song_generation: {
     enabled: false,
     worker_online: false,
@@ -174,7 +174,6 @@ export function mergeFlags(raw: unknown): LaunchFlags {
     text_song_request: {
       enabled: readBool(text, 'enabled', defaults.text_song_request.enabled),
       mode: readText(text, 'mode', defaults.text_song_request.mode),
-      max_per_token_per_day: readNumber(text, 'max_per_token_per_day', defaults.text_song_request.max_per_token_per_day),
     },
     live_song_generation: {
       enabled: readBool(live, 'enabled', defaults.live_song_generation.enabled),

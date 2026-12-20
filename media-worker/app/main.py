@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
 from contextlib import asynccontextmanager
 from email.utils import formatdate
@@ -33,13 +35,25 @@ mixers: dict[str, RoomAudioMixer] = {}
 moss_adapter: MOSSLiveProviderAdapter | None = None
 private_live_manager: PrivateLiveManager | None = None
 ace_worker: ACEMusicWorkerLoop | None = None
-control_http = httpx.AsyncClient(timeout=5.0, trust_env=settings.http_trust_env)
+control_http: httpx.AsyncClient | None = None
 _mixer_creation_lock = asyncio.Lock()
+
+
+def _require_legacy_runtime() -> None:
+    if not settings.legacy_runtime_enabled:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+def _get_control_http() -> httpx.AsyncClient:
+    global control_http
+    if control_http is None or control_http.is_closed:
+        control_http = httpx.AsyncClient(timeout=5.0, trust_env=settings.http_trust_env)
+    return control_http
 
 
 async def _report_mixer_event(room_slug: str, event: str, **extra: Any) -> None:
     try:
-        await control_http.post(
+        await _get_control_http().post(
             f"{settings.control_plane_base_url}/internal/v1/mixer/events",
             headers={"X-Internal-Token": settings.internal_token},
             json={"room_slug": room_slug, "event": event, **extra},
@@ -55,6 +69,7 @@ def _get_live_adapter_for_room(room_slug: str) -> MOSSLiveProviderAdapter | None
 
 
 async def get_or_create_mixer(room_key: str) -> RoomAudioMixer:
+    _require_legacy_runtime()
     mixer = mixers.get(room_key)
     if mixer is not None:
         return mixer
@@ -117,8 +132,14 @@ async def _close_copy_generator(copy_generator: TrackCopyGenerator) -> None:
 async def lifespan(_app: FastAPI):
     global moss_adapter, private_live_manager, ace_worker
 
+    if not settings.legacy_runtime_enabled:
+        logger.info("AI Radio media worker ready in CDN-only mode (legacy runtime disabled)")
+        yield
+        return
+
     settings.validate_text_model_transport()
     default_mixer = await get_or_create_mixer(settings.default_room_slug)
+    _get_control_http()
 
     async def on_dj_audio(meta: AudioChunkMeta, pcm16: bytes) -> None:
         default_mixer.enqueue_dj_audio(meta, pcm16)
@@ -223,7 +244,7 @@ async def lifespan(_app: FastAPI):
         async def _bootstrap_room_playback() -> None:
             for attempt in range(60):
                 try:
-                    resp = await control_http.get(
+                    resp = await _get_control_http().get(
                         f"{settings.control_plane_base_url}/api/v1/rooms/{settings.default_room_slug}/state"
                     )
                     if resp.is_success:
@@ -268,10 +289,11 @@ async def lifespan(_app: FastAPI):
                 await m.stop()
             except Exception:
                 logger.exception("Mixer shutdown failed")
-        try:
-            await control_http.aclose()
-        except Exception:
-            logger.exception("Control HTTP client shutdown failed")
+        if control_http is not None:
+            try:
+                await control_http.aclose()
+            except Exception:
+                logger.exception("Control HTTP client shutdown failed")
 
 
 app = FastAPI(title="AI Radio Media & ACE Worker", lifespan=lifespan)
@@ -284,7 +306,11 @@ app.add_middleware(
 
 
 def _require_internal(x_internal_token: str | None) -> None:
-    if x_internal_token != settings.internal_token:
+    # Compare fixed-length digests so neither bytes nor length of the expected
+    # token leak through the comparison path.
+    provided_digest = hashlib.sha256((x_internal_token or "").encode("utf-8")).digest()
+    expected_digest = hashlib.sha256(settings.internal_token.encode("utf-8")).digest()
+    if not x_internal_token or not hmac.compare_digest(provided_digest, expected_digest):
         raise HTTPException(status_code=401, detail="Invalid X-Internal-Token")
 
 
@@ -306,15 +332,18 @@ class DeleteStoragePayload(BaseModel):
 
 @app.get("/media/v1/health")
 async def health() -> dict[str, Any]:
+    legacy = settings.legacy_runtime_enabled
     return {
         "status": "ok",
+        "mode": "legacy" if legacy else "cdn_only",
+        "legacy_runtime_enabled": legacy,
         "active_mixers": len(mixers),
-        "private_room_enabled": settings.private_room_enabled,
+        "private_room_enabled": legacy and settings.private_room_enabled,
         "active_private_rooms": sum(1 for k in mixers if k != settings.default_room_slug),
         "active_private_live_sessions": private_live_manager.active_count if private_live_manager else 0,
         "moss_ready": moss_adapter.is_ready if moss_adapter else False,
         "moss_seconds_until_rotation": moss_adapter.seconds_until_rotation if moss_adapter else None,
-        "ace_backend": settings.ace_backend,
+        "ace_backend": settings.ace_backend if legacy else None,
     }
 
 
@@ -324,6 +353,7 @@ async def room_command(
     payload: RoomCommandPayload,
     x_internal_token: str | None = Header(default=None),
 ) -> dict[str, bool]:
+    _require_legacy_runtime()
     _require_internal(x_internal_token)
 
     if payload.type == "close_room":
@@ -370,6 +400,7 @@ async def delete_storage(
     payload: DeleteStoragePayload,
     x_internal_token: str | None = Header(default=None),
 ) -> dict[str, bool]:
+    _require_legacy_runtime()
     _require_internal(x_internal_token)
     return {"deleted": store.delete(payload.storage_key)}
 
@@ -380,6 +411,7 @@ async def download_storage_audio(
     x_internal_token: str | None = Header(default=None),
 ) -> FileResponse:
     """Serve a stored audio asset to the control plane (which owns download access checks)."""
+    _require_legacy_runtime()
     _require_internal(x_internal_token)
     try:
         path = store.resolve_path(storage_key)
@@ -505,6 +537,9 @@ async def serve_cdn_file(
 
 @app.websocket("/ws/media/rooms/{room_slug}/listen")
 async def ws_listen(ws: WebSocket, room_slug: str) -> None:
+    if not settings.legacy_runtime_enabled:
+        await ws.close(code=4404, reason="Legacy media runtime is disabled")
+        return
     try:
         mixer = await get_or_create_mixer(room_slug)
     except HTTPException as exc:
@@ -524,6 +559,7 @@ async def ws_listen(ws: WebSocket, room_slug: str) -> None:
 
 @app.get("/stream/rooms/{room_slug}/live.pcm")
 async def stream_live(room_slug: str) -> StreamingResponse:
+    _require_legacy_runtime()
     mixer = await get_or_create_mixer(room_slug)
     q = mixer.subscribe()
 
@@ -539,9 +575,12 @@ async def stream_live(room_slug: str) -> StreamingResponse:
 
 @app.websocket("/ws/media/rooms/{room_slug}/mic")
 async def ws_mic(ws: WebSocket, room_slug: str, token: str = Query(...)) -> None:
+    if not settings.legacy_runtime_enabled:
+        await ws.close(code=4404, reason="Legacy media runtime is disabled")
+        return
     # Verify mic_lease_token against NestJS control plane before accepting uplink audio
     try:
-        resp = await control_http.post(
+        resp = await _get_control_http().post(
             f"{settings.control_plane_base_url}/internal/v1/live/verify-mic-lease",
             headers={"X-Internal-Token": settings.internal_token},
             json={"room_slug": room_slug, "token": token},

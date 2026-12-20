@@ -291,16 +291,59 @@ class StationTrack {
 
 @immutable
 class NextTrack {
-  const NextTrack({required this.id, required this.title});
+  const NextTrack({
+    required this.id,
+    required this.title,
+    this.trackNo,
+    this.caption = '',
+    this.durationSec,
+    this.isAiGenerated = true,
+    this.audioPath,
+    this.startedAtMs,
+    this.endsAtMs,
+  });
 
   final String id;
   final String title;
+  final int? trackNo;
+  final String caption;
+  final double? durationSec;
+  final bool isAiGenerated;
+  final String? audioPath;
+  final int? startedAtMs;
+  final int? endsAtMs;
 
-  factory NextTrack.fromJson(Object? raw) {
-    final Map<String, dynamic> map = launchJsonObject(raw, 'next_track');
+  bool get isPlayable =>
+      audioPath != null &&
+      audioPath!.trim().isNotEmpty &&
+      durationSec != null &&
+      durationSec! > 0;
+
+  factory NextTrack.fromJson(Object? raw, {String path = 'next_track'}) {
+    final Map<String, dynamic> map = launchJsonObject(raw, path);
+    final Object? rawDuration = map['duration_sec'];
+    final double? durationSec =
+        rawDuration is num && rawDuration.isFinite && rawDuration > 0
+        ? rawDuration.toDouble()
+        : null;
+    final String? rawAudioPath = launchJsonOptionalString(
+      map,
+      'audio_path',
+      path: path,
+    );
     return NextTrack(
-      id: _nonEmptyString(map, 'id', 'next_track'),
-      title: launchJsonOptionalString(map, 'title', path: 'next_track') ?? '',
+      id: _nonEmptyString(map, 'id', path),
+      title: launchJsonOptionalString(map, 'title', path: path) ?? '',
+      trackNo: launchJsonOptionalInt(map, 'track_no', path: path),
+      caption: launchJsonOptionalString(map, 'caption', path: path) ?? '',
+      durationSec: durationSec,
+      isAiGenerated:
+          launchJsonOptionalBool(map, 'is_ai_generated', path: path) ?? true,
+      audioPath: rawAudioPath != null && rawAudioPath.trim().isNotEmpty
+          ? rawAudioPath
+          : null,
+      startedAtMs: launchJsonOptionalInt(map, 'started_at_ms', path: path),
+      endsAtMs: launchJsonOptionalInt(map, 'ends_at_ms', path: path),
     );
   }
 }
@@ -318,6 +361,7 @@ class StationNow {
     required this.endsAtMs,
     required this.nextTrack,
     required this.nextTrackId,
+    this.upcomingTracks = const <NextTrack>[],
   });
 
   final int schemaVersion;
@@ -329,6 +373,11 @@ class StationNow {
   final int endsAtMs;
   final NextTrack? nextTrack;
   final String? nextTrackId;
+  final List<NextTrack> upcomingTracks;
+
+  List<NextTrack> get playableUpcomingTracks => upcomingTracks
+      .where((NextTrack item) => item.isPlayable)
+      .toList(growable: false);
 
   factory StationNow.fromJson(Object? raw) {
     final Map<String, dynamic> map = launchJsonObject(raw, 'now');
@@ -342,6 +391,20 @@ class StationNow {
       throw const FormatException('now.offset_sec must not be negative');
     }
     final Object? nextRaw = map['next_track'];
+    final NextTrack? nextTrack = nextRaw == null
+        ? null
+        : NextTrack.fromJson(nextRaw);
+    final List<NextTrack> upcomingTracks = <NextTrack>[];
+    final Object? upcomingRaw = map['upcoming_tracks'];
+    if (upcomingRaw is List) {
+      for (int i = 0; i < upcomingRaw.length; i++) {
+        upcomingTracks.add(
+          NextTrack.fromJson(upcomingRaw[i], path: 'upcoming_tracks[$i]'),
+        );
+      }
+    } else if (nextTrack != null) {
+      upcomingTracks.add(nextTrack);
+    }
     return StationNow(
       schemaVersion: schemaVersion,
       serverTimeMs: launchJsonInt(map, 'server_time_ms'),
@@ -350,8 +413,9 @@ class StationNow {
       startedAtMs: launchJsonInt(map, 'started_at_ms'),
       offsetSec: offset.clamp(0, track.durationSec).toDouble(),
       endsAtMs: launchJsonInt(map, 'ends_at_ms'),
-      nextTrack: nextRaw == null ? null : NextTrack.fromJson(nextRaw),
+      nextTrack: nextTrack,
       nextTrackId: launchJsonOptionalString(map, 'next_track_id'),
+      upcomingTracks: List<NextTrack>.unmodifiable(upcomingTracks),
     );
   }
 }

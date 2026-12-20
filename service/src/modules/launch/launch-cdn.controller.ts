@@ -10,10 +10,13 @@ import {
   Res,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { LaunchDbService } from './launch-db.service';
 import { LaunchTimelineService } from './launch-timeline.service';
 import { isValidUuid } from './guest-token';
 import type { LaunchFallbackManifest } from './launch.types';
+import { resolveInternalToken } from '../../common/runtime-secrets';
 
 const TRACK_FILE_RE = /^([0-9a-fA-F-]{36})\.(m4a|opus)$/;
 
@@ -54,6 +57,9 @@ export class LaunchCdnController {
     res: Response,
     headOnly: boolean,
   ): Promise<void> {
+    // Tracks are retractable. Do not let browsers or shared caches keep serving
+    // bytes (or error responses) after a takedown; every request hits this origin.
+    res.setHeader('Cache-Control', 'no-store');
     const match = TRACK_FILE_RE.exec(file);
     if (!match || !isValidUuid(match[1])) {
       throw new NotFoundException({ code: 'TRACK_AUDIO_NOT_FOUND', message: 'Track audio not found' });
@@ -74,23 +80,34 @@ export class LaunchCdnController {
     const port = process.env.MEDIA_WORKER_PORT ?? '3310';
     const url = `http://${host}:${port}/media/v1/cdn/tracks/${trackId}.${extension}`;
     const headers: Record<string, string> = {
-      'X-Internal-Token': process.env.INTERNAL_TOKEN ?? 'ai-radio-local-internal-token',
+      'X-Internal-Token': resolveInternalToken(),
     };
-    const range = req.headers.range;
-    if (typeof range === 'string' && range.length > 0) headers.Range = range;
+    for (const name of ['range', 'if-none-match', 'if-modified-since', 'if-range'] as const) {
+      const value = req.headers[name];
+      if (typeof value === 'string' && value.length > 0) headers[name] = value;
+      else if (Array.isArray(value) && value.length > 0) headers[name] = value.join(', ');
+    }
 
     let upstream: globalThis.Response;
+    const abortController = new AbortController();
+    const responseHeaderTimeout = setTimeout(() => {
+      abortController.abort();
+    }, 15_000);
     try {
       upstream = await fetch(url, {
         method: headOnly ? 'HEAD' : 'GET',
         headers,
-        signal: AbortSignal.timeout(15_000),
+        signal: abortController.signal,
       });
     } catch {
       throw new BadGatewayException({
         code: 'AUDIO_UPSTREAM_UNAVAILABLE',
         message: 'Audio CDN is temporarily unavailable.',
       });
+    } finally {
+      // This timeout covers connection/response headers only. Once headers are
+      // received the stream may legitimately take minutes on a slow connection.
+      clearTimeout(responseHeaderTimeout);
     }
 
     if (upstream.status === 404) {
@@ -98,6 +115,7 @@ export class LaunchCdnController {
     }
     const allowedStatuses = [200, 206, 304, 416];
     if (!allowedStatuses.includes(upstream.status)) {
+      await upstream.body?.cancel().catch(() => undefined);
       throw new BadGatewayException({
         code: 'AUDIO_UPSTREAM_ERROR',
         message: `Audio CDN returned an unexpected status (${upstream.status}).`,
@@ -109,17 +127,24 @@ export class LaunchCdnController {
       const value = upstream.headers.get(name);
       if (value !== null) res.setHeader(name, value);
     }
-    res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
     res.status(upstream.status);
 
     if (headOnly || upstream.status === 304 || upstream.status === 416) {
+      await upstream.body?.cancel().catch(() => undefined);
       res.end();
       return;
     }
-    const body = Buffer.from(await upstream.arrayBuffer());
-    if (upstream.headers.get('content-length') === null) {
-      res.setHeader('Content-Length', String(body.length));
+    if (!upstream.body) {
+      res.end();
+      return;
     }
-    res.end(body);
+    try {
+      await pipeline(
+        Readable.fromWeb(upstream.body as import('node:stream/web').ReadableStream),
+        res,
+      );
+    } catch (err) {
+      if (!res.writableEnded) res.destroy(err instanceof Error ? err : undefined);
+    }
   }
 }

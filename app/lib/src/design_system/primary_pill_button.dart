@@ -83,6 +83,7 @@ class PrimaryPillButton extends StatelessWidget {
       button: true,
       enabled: !disabled,
       label: semanticsLabel ?? label,
+      onTap: disabled ? null : onPressed,
       child: ExcludeSemantics(
         child: Material(
           color: background,

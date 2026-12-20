@@ -8,7 +8,6 @@ import { LaunchRequestService } from './launch-request.service';
 import { LaunchTimelineService } from './launch-timeline.service';
 import { LaunchUsageService } from './launch-usage.service';
 import { GuestAuthService } from './guest-auth.service';
-import { LegacyRoomWriteGuard } from './legacy-room-write.guard';
 
 export const LAUNCH_CONTROLLERS = [
   LaunchPublicController,
@@ -24,5 +23,4 @@ export const LAUNCH_PROVIDERS = [
   LaunchTimelineService,
   LaunchRequestService,
   LaunchHooksService,
-  LegacyRoomWriteGuard,
 ];

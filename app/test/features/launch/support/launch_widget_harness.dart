@@ -65,6 +65,8 @@ class FakeLaunchBackend {
   int? requestErrorStatus;
   String? requestErrorCode;
   String? requestErrorMessage;
+  Future<LaunchHttpResponse?> Function(LaunchHttpRequest request)?
+  requestInterceptor;
   String? configEtagOverride;
   String? iosStoreUrl;
   String? androidStoreUrl;
@@ -139,6 +141,12 @@ class FakeLaunchBackend {
 
   Future<LaunchHttpResponse> handle(LaunchHttpRequest request) async {
     requests.add(request);
+    final Future<LaunchHttpResponse?> Function(LaunchHttpRequest)? interceptor =
+        requestInterceptor;
+    if (interceptor != null) {
+      final LaunchHttpResponse? intercepted = await interceptor(request);
+      if (intercepted != null) return intercepted;
+    }
     final String path = request.uri.path;
     if (request.method == 'GET' && path == '/v1/config') {
       if (configFails) throw LaunchApiException.network();

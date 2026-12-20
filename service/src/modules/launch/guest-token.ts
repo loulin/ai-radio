@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { resolveGuestTokenSecret } from '../../common/runtime-secrets';
 
 export const GUEST_TOKEN_COOKIE = 'ai_radio_guest';
 export const GUEST_TOKEN_TTL_SEC = 30 * 24 * 60 * 60;
@@ -23,7 +24,7 @@ export function isValidUuid(value: unknown): value is string {
 }
 
 export function getGuestTokenSecret(): string {
-  return (process.env.GUEST_TOKEN_SECRET ?? '').trim() || 'ai-radio-local-guest-token-dev-secret';
+  return resolveGuestTokenSecret();
 }
 
 function signPayload(encodedPayload: string, secret: string): string {
@@ -156,10 +157,9 @@ export function buildSessionCookie(token: string, options: { secure: boolean; ma
   return parts.join('; ');
 }
 
-export function isSecureRequest(params: { encrypted?: boolean; forwardedProto?: string }): boolean {
-  if (params.encrypted === true) return true;
-  const proto = (params.forwardedProto ?? '').split(',')[0]?.trim().toLowerCase();
-  return proto === 'https';
+/** Only Express' req.secure (which honours the explicit trust-proxy setting) is authoritative. */
+export function isSecureRequest(params: { encrypted?: boolean }): boolean {
+  return params.encrypted === true;
 }
 
 export function utcDayKey(nowMs: number = Date.now()): string {

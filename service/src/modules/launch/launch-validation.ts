@@ -213,6 +213,10 @@ export function parseReportPayload(raw: unknown): ValidationResult<ParsedReport>
     requestId = raw.request_id;
   }
 
+  if (trackId === null && requestId === null) {
+    return fail('INVALID_REPORT', 'track_id or request_id is required');
+  }
+
   return { ok: true, value: { trackId, requestId, reason, details } };
 }
 

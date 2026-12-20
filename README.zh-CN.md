@@ -29,7 +29,7 @@ Midnight FM 是一座共享电台，按时钟驱动的排期播放 AI 生成的�
 | 未上线内容 | 状态 |
 | :--- | :--- |
 | AI 主播暖暖、MOSS-Live 1.1、双向语音 / 连麦 | 未启用。默认配置中 `voice_call_in.enabled` 与 `ai_dj_live_voice.enabled` 为 false；当前客户端没有入口。 |
-| PCM 流、48 kHz 混音、ducking、WebSocket 房间播放 | 已由 HTTP 时间轴与普通音频文件（`m4a`）替代。除非为旧调试设置 `AI_RADIO_LEGACY_ROOM_API_ENABLED=true`，旧房间写接口返回 `410 LEGACY_API_DISABLED`。 |
+| PCM 流、48 kHz 混音、ducking、WebSocket 房间播放 | 已由 HTTP 时间轴与普通音频文件（`m4a`）替代。已退役的公开房间 REST 与 WebSocket 路由不再挂载；launch 客户端只使用 `/v1`，仅显式开启生成时保留强认证的内部 worker 桥。 |
 | 私享房 / 切换房间 | `private_room.enabled=false`；launch 只有一座共享电台。 |
 | 独立生成队列页面与等待策略选择 | 不在 launch 界面中。默认关闭实时生成（`live_song_generation.enabled=false`）；显式启用的部署才会有 `queued` 点歌状态。 |
 | 旧五屏 App / 四态 Web | 已挂载的是 `LaunchShell`（三个标签页）与 lean Web 启动应用（On Air 主舞台加 Request、Library 抽屉）。旧屏幕源码已从 Flutter App 移除。 |
@@ -45,9 +45,9 @@ Midnight FM 是一座共享电台，按时钟驱动的排期播放 AI 生成的�
 | 控制面 | `service/` | `3300` | NestJS + PostgreSQL/MikroORM。`/v1` 下的 launch API、持久化虚拟时间轴、flags、guest token、点歌、举报与下架、本地 CDN 代理和 fallback manifest。 |
 | Web 客户端 | `web/` | `3320` | React 19 + TypeScript + Vite。`src/launch/`：HTMLAudioElement 时间轴播放器、Media Session、localStorage 的 Liked/Recent、睡眠定时、分享落地页。 |
 | Flutter 客户端 | `app/` | — | iOS / Android。`just_audio` + `audio_session` + `audio_service`；Riverpod 的 `TimelineController`；负责 Now Playing 的 `RadioAudioHandler`。 |
-| 媒体服务 | `media-worker/` | `3310` | 本地只读 CDN 路由 `/media/v1/cdn/*`，由控制面的 `/tracks/:file` 代理在本地开发中使用。旧的语音、混音与生成接口不参与 launch 播放。 |
+| 媒体服务 | `media-worker/` | `3310` | 默认 CDN-only：内部只读 `/media/v1/cdn/*` 与健康检查，供控制面的 `/tracks/:file` 代理使用。`LEGACY_RUNTIME_ENABLED=true` 只是已退役语音/混音/生成栈的显式开发开关，生产会拒绝启用。 |
 
-播放链路：`bootstrap.json` -> `GET /v1/config` -> `GET /v1/station/now` -> `audio_path` 指向的 CDN URL -> `just_audio`（App）或 `HTMLAudioElement`（Web）播放 `m4a`。客户端用经 RTT 校正的服务端时钟计算直播偏移，对齐播放位置，每 15 秒轮询一次 `GET /v1/station/now`，且只在曲目边界应用变化的 `schedule_version`。重试失败后使用 `/manifests/fallback.json` 上按时钟对齐的 fallback（`Backup playlist`）。launch 播放不经过 WebSocket 房间状态，也不经过 PCM 流。
+播放链路：`bootstrap.json` -> `GET /v1/config` -> `GET /v1/station/now` -> `audio_path` 指向的 CDN URL -> `just_audio`（App）或 `HTMLAudioElement`（Web）播放 `m4a`。客户端用经 RTT 校正的服务端时钟计算直播偏移并对齐播放位置。Flutter 客户端把当前曲目与最多两首可播的 `upcoming_tracks` 装入同一个原生队列，每 15 秒轮询发现排期变化时替换尚未播放的队尾，并在原生 `currentIndex` 事件上切歌与补齐队尾，不停止播放器；Web 使用曲目元数据并自行预取下一首。重试失败后使用 `/manifests/fallback.json` 上按时钟对齐的 fallback（`Backup playlist`）。launch 播放不经过 WebSocket 房间状态，也不经过 PCM 流。
 
 客户端分工：Flutter 的 `TimelineController` 通过 `TimelineAudioPort`（`JustAudioTimelinePort`）持有时间轴状态机；`audio_session` 是唯一音频焦点持有方；`RadioAudioHandler` 把状态同步到系统媒体界面。Web 的 `useTimelinePlayer` 包装一个 `HTMLAudioElement`，预加载下一首，并在浏览器允许时使用真实的 WebAudio analyser。两端都依据 `GET /v1/config` 的 `radio_playback`、`text_song_request`、`library_browse`、`report_button`、maintenance 与 release gate 显示或隐藏入口。
 
@@ -57,7 +57,7 @@ Midnight FM 是一座共享电台，按时钟驱动的排期播放 AI 生成的�
 | :--- | :--- |
 | `GET /v1/config` | 功能 flags、kill switch、维护状态、版本门槛、模型提供方与服务端时间。带 ETag / TTL 缓存。 |
 | `POST /v1/session` | 签发匿名 guest token（Web 用 HttpOnly cookie，App 用 Bearer token）。不存在用户账号。 |
-| `GET /v1/station/now` | 当前曲目、`server_time_ms`、`schedule_version`、`offset_sec`、`ends_at_ms`、`next_track`。 |
+| `GET /v1/station/now` | 当前曲目、`server_time_ms`、`schedule_version`、`offset_sec`、`ends_at_ms`、`next_track`，以及最多两首完整可播的 `upcoming_tracks`（含 `audio_path`、`duration_sec`、`started_at_ms`、`ends_at_ms`）。 |
 | `GET /v1/library?q=&limit=&offset=` | 可播且未下架曲库；带查询时按语义相关度排序。 |
 | `POST /v1/requests` | 文字点歌（`prompt`）或直接点曲（`track_id`）；返回 `library_match`、`queued` 或 `no_match`，并按实际响应返回队列位置 / ETA。 |
 | `GET /v1/requests/:id` | 当前 guest token 自己的点歌状态。 |
@@ -101,6 +101,8 @@ Debug 默认指向 `127.0.0.1`：bootstrap 为 `http://127.0.0.1:3320/bootstrap.
 
 本地播放需要可用的曲目及其 CDN `.m4a` 文件位于 `media-worker/data/` 下；该数据目录被 gitignore，新克隆的仓库不包含生成的曲库。导入与 CDN 准备脚本位于 `scripts/launch/`（`import-ace-catalog.mjs`、`prepare-cdn-audio.sh`）。默认 launch 播放链路不需要 MOSS 或 ACE 推理服务。
 
+媒体服务默认只启用 CDN-only 运行时，不启动 MOSS、混音器、ACE worker 或文本模型会话。生产环境要求 `INTERNAL_TOKEN` 与 `GUEST_TOKEN_SECRET` 均非空、非公开默认值且至少 32 字符，否则服务拒绝启动。部署在可信反向代理后时，用跳数或 IP/CIDR 列表显式设置 `TRUST_PROXY`；默认不信任转发头。
+
 ## 生产 origin
 
 | 用途 | URL |
@@ -112,7 +114,7 @@ Debug 默认指向 `127.0.0.1`：bootstrap 为 `http://127.0.0.1:3320/bootstrap.
 | 隐私政策 / 条款 | `https://radio.lodejs.org/privacy` / `https://radio.lodejs.org/terms` |
 | 支持邮箱 | `radio-support@lodejs.org` |
 
-这些是 `web/public/bootstrap.json`、`web/src/launch/bootstrap.ts`、`app/lib/src/core/launch/launch_bootstrap.dart` 与 `service/.env.example` 中的 release 默认值。本仓库快照不能证明这些地址的部署、DNS 或 TLS 已生效。
+这些是 `web/public/bootstrap.json`、Vite 构建期 bootstrap 注入（`web/vite.config.ts`）、`app/lib/src/core/launch/launch_bootstrap.dart` 与 `service/.env.example` 中的 release 默认值。`web/src/launch/bootstrap.ts` 推导合法的同源内置形状（本地回环开发使用本机 API/CDN 端口）；release 页面通过构建期注入取得生产 origin。本仓库快照不能证明这些地址的部署、DNS 或 TLS 已生效。
 
 ## 测试与验证边界
 
@@ -125,7 +127,7 @@ cd app && flutter analyze && flutter test
 
 `pnpm -r` 覆盖 `service` 与 `web`；相关脚本存在于根目录、service 与 web 的 `package.json`。`flutter test integration_test/launch_e2e_test.dart -d <device-id>` 会在完成上述 `adb reverse` 后，对本地栈运行 launch 端到端流程。
 
-截至 2026-12-19，该仓库快照通过 `flutter analyze --no-pub`（无问题）、`flutter test --no-pub`（240 passed）、Web 测试（21 个测试文件 / 174 项）和 Web typecheck，Android 与 iOS 模拟器构建成功。当日内部设备记录（不随仓库分发）显示 Android Pixel 8 上的系统媒体键、后台播放与睡眠定时路径已检查，iOS 模拟器回归通过；这些仅是该快照的观测值，不代表其他机器也通过。仍需人工验证的项目包括实体 iPhone 锁屏控件、真实扬声器声音、有线或蓝牙媒体键、来电 / 路由切换打断、真实 15/30/60 分钟到期，以及生产托管、R2、DNS 与商店提交。客户端文案已说明人声（如有）为合成，且没有麦克风录音权限或插件。
+截至 2026-12-19，该仓库快照通过 `flutter analyze --no-pub`（无问题）、`flutter test --no-pub`（256 passed）、Web 测试（21 个测试文件 / 197 项）和 Web typecheck，service 测试（19 suites / 228 tests），media-worker 测试（100 passed / 37 subtests）；当日 Android 与 iOS 模拟器构建成功。当日内部设备记录（不随仓库分发）显示 Android Pixel 8 上的系统媒体键、后台播放与睡眠定时路径已检查，iOS 模拟器回归通过；这些仅是该快照的观测值，不代表其他机器也通过。仍需人工验证的项目包括实体 iPhone 锁屏控件、真实扬声器声音、有线或蓝牙媒体键、来电 / 路由切换打断、真实 15/30/60 分钟到期，以及生产托管、R2、DNS 与商店提交。客户端文案已说明人声（如有）为合成，且没有麦克风录音权限或插件。
 
 ## 文档
 

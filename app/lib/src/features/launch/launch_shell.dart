@@ -63,6 +63,9 @@ class _LaunchShellState extends ConsumerState<LaunchShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(
+        ref.read(launchBootstrapControllerProvider.notifier).refreshSilently(),
+      );
+      unawaited(
         ref.read(launchFlagsControllerProvider.notifier).onAppResumed(),
       );
       unawaited(ref.read(timelineControllerProvider.notifier).onAppResumed());
@@ -262,10 +265,13 @@ class _LaunchShellState extends ConsumerState<LaunchShell>
       });
     }
 
-    LaunchTab effectiveTab = _tab;
-    if (effectiveTab == LaunchTab.library && !flags.libraryAvailable) {
-      effectiveTab = LaunchTab.onAir;
+    if (_tab == LaunchTab.library && !flags.libraryAvailable) {
+      // Commit the fallback, not just a local render value: when the flag is
+      // enabled again the listener must stay on On Air instead of being
+      // bounced back into the previously hidden Library tab.
+      _tab = LaunchTab.onAir;
     }
+    final LaunchTab effectiveTab = _tab;
     if (!_autoStartRequested) {
       _autoStartRequested = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -421,6 +427,7 @@ class _LaunchTopBar extends StatelessWidget {
             Semantics(
               button: true,
               label: l10n.t('Settings'),
+              onTap: onSettings,
               child: ExcludeSemantics(
                 child: Material(
                   type: MaterialType.transparency,
@@ -535,6 +542,7 @@ class _TabButton extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
@@ -778,6 +786,7 @@ class _WelcomeLegalLink extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
@@ -998,9 +1007,13 @@ class _LaunchUpdateGate extends ConsumerWidget {
           const SizedBox(height: 12),
           Semantics(
             button: true,
-            label: l10n.t(
-              'Email support at {email}',
-              <String, Object?>{'email': supportEmail},
+            label: l10n.t('Email support at {email}', <String, Object?>{
+              'email': supportEmail,
+            }),
+            onTap: () => unawaited(
+              ref
+                  .read(externalLinkLauncherProvider)
+                  .launch(launchSupportEmailUri(supportEmail)),
             ),
             child: ExcludeSemantics(
               child: InkWell(
@@ -1012,10 +1025,9 @@ class _LaunchUpdateGate extends ConsumerWidget {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    l10n.t(
-                      'Need help? {email}',
-                      <String, Object?>{'email': supportEmail},
-                    ),
+                    l10n.t('Need help? {email}', <String, Object?>{
+                      'email': supportEmail,
+                    }),
                     style: RadioTypography.caption.copyWith(
                       color: palette.muted,
                       decoration: TextDecoration.underline,

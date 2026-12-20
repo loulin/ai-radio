@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { ChevronDown, LoaderCircle, X } from 'lucide-react';
+import { LoaderCircle, X } from 'lucide-react';
 import { NightDrawer } from '../components/NightDrawer';
 import {
   ApiError,
@@ -21,6 +21,8 @@ import { withGuestSession, type GuestSession } from './session';
 import { buildTrackShareUrl, shareOutcomeMessage, shareTrackLink } from './share';
 
 export const REQUEST_POLL_MS = 9000;
+/** Total automatic status checks for one queued request before requiring a manual recheck. */
+export const REQUEST_POLL_MAX_ATTEMPTS = 120;
 
 const IDEAS = [
   'A slow song for the last train home',
@@ -28,15 +30,8 @@ const IDEAS = [
   'Something warm and hopeful for tomorrow',
 ];
 
-const DURATIONS = [
-  { value: '', label: 'No preference' },
-  { value: '60', label: 'About 1 minute' },
-  { value: '90', label: 'About 1½ minutes' },
-  { value: '120', label: 'About 2 minutes' },
-  { value: '180', label: 'About 3 minutes' },
-];
-
 const POLL_RETRY_COPY = "We couldn't check on your song just now. Trying again in a moment.";
+export const POLL_EXHAUSTED_COPY = "We couldn't check on your song just now. Automatic updates are paused — try again manually.";
 const SHARE_NOTE_MS = 6000;
 
 type PollNote =
@@ -62,10 +57,6 @@ interface RequestDrawerProps {
 export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiError, pollMs = REQUEST_POLL_MS }: RequestDrawerProps) {
   const { t } = useI18n();
   const [prompt, setPrompt] = useState('');
-  const [showMore, setShowMore] = useState(false);
-  const [style, setStyle] = useState('');
-  const [language, setLanguage] = useState('');
-  const [duration, setDuration] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [result, setResult] = useState<SongRequestResponse | null>(null);
@@ -73,6 +64,8 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
   const [candidateBusyId, setCandidateBusyId] = useState<string | null>(null);
   const [candidateError, setCandidateError] = useState<unknown | null>(null);
   const [shareNote, setShareNote] = useState<ShareNote | null>(null);
+  const [pollExhausted, setPollExhausted] = useState(false);
+  const [pollRestart, setPollRestart] = useState(0);
   const idempotencyRef = useRef<string | null>(null);
   const candidateKeyRef = useRef<{ trackId: string; key: string } | null>(null);
   const shareTimerRef = useRef<number | null>(null);
@@ -105,10 +98,6 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
     const trimmed = prompt.trim();
     if (!trimmed || submitting) return;
     const payload: PromptSongRequestPayload = { prompt: trimmed };
-    if (style.trim()) payload.vocal_style = style.trim();
-    if (language.trim()) payload.language = language.trim();
-    const durationValue = Number(duration);
-    if (Number.isFinite(durationValue) && durationValue > 0) payload.target_duration_sec = durationValue;
     if (!idempotencyRef.current) idempotencyRef.current = makeIdempotencyKey();
     const key = idempotencyRef.current;
     setSubmitting(true);
@@ -121,6 +110,7 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
       const response = await withGuestSession(session, () => submitSongRequest(apiOrigin, payload, key));
       if (!aliveRef.current) return;
       setResult(response);
+      setPollExhausted(false);
       idempotencyRef.current = null;
     } catch (cause) {
       if (!aliveRef.current) return;
@@ -143,6 +133,7 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
       if (!aliveRef.current) return;
       candidateKeyRef.current = null;
       setResult(response);
+      setPollExhausted(false);
       setError(null);
       setPollNote(null);
     } catch (cause) {
@@ -171,21 +162,30 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
   // Quiet auto-poll while a song is in the studio; updates the card in place and
   // stops as soon as the request is scheduled or has failed.
   useEffect(() => {
-    if (!polling || !requestId) return;
+    if (!polling || !requestId || pollExhausted) return;
     let cancelled = false;
     let timer: number | null = null;
+    let attempts = 0;
     const schedule = (delay: number) => {
       if (cancelled) return;
       timer = window.setTimeout(() => { void tick(); }, delay);
     };
     const tick = async () => {
       if (cancelled) return;
+      if (attempts >= REQUEST_POLL_MAX_ATTEMPTS) {
+        setPollExhausted(true);
+        return;
+      }
+      attempts += 1;
       try {
         const next = await withGuestSession(session, () => fetchRequestStatus(apiOrigin, requestId));
         if (cancelled) return;
         setPollNote(null);
         setResult(next);
-        if (shouldPollRequest(next)) schedule(pollMs);
+        if (shouldPollRequest(next)) {
+          if (attempts >= REQUEST_POLL_MAX_ATTEMPTS) setPollExhausted(true);
+          else schedule(pollMs);
+        }
       } catch (cause) {
         if (cancelled) return;
         if (shouldRefreshFlagsFor(cause)) onApiErrorRef.current?.();
@@ -194,7 +194,8 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
           return;
         }
         setPollNote({ kind: 'retry' });
-        schedule(pollMs);
+        if (attempts >= REQUEST_POLL_MAX_ATTEMPTS) setPollExhausted(true);
+        else schedule(pollMs);
       }
     };
     schedule(pollMs);
@@ -202,7 +203,7 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
       cancelled = true;
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [apiOrigin, polling, requestId, session, pollMs]);
+  }, [apiOrigin, polling, requestId, session, pollMs, pollExhausted, pollRestart]);
 
   const presentation = result ? describeRequestOutcome(result, t) : null;
   const similarTracks = result?.similar_tracks ?? [];
@@ -265,59 +266,6 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
           </div>
         </div>
 
-        <button
-          type="button"
-          className="launch-toggle-more"
-          onClick={() => setShowMore((value) => !value)}
-          aria-expanded={showMore}
-          aria-controls="request-advanced"
-          data-testid="request-more"
-        >
-          {showMore ? t('Fewer options') : t('More options')}
-          <ChevronDown size={15} strokeWidth={1.5} aria-hidden="true" className={showMore ? 'launch-toggle-more__chevron is-open' : 'launch-toggle-more__chevron'} />
-        </button>
-
-        {showMore && (
-          <div className="launch-advanced" id="request-advanced">
-            <p className="launch-advanced__note">{t('All optional — they only help shape the song.')}</p>
-            <label className="launch-field">
-              <span className="field-label">{t('Style or voice')}</span>
-              <input
-                className="night-input launch-input"
-                value={style}
-                onChange={(event) => editField(setStyle, event.target.value.slice(0, 60))}
-                placeholder={t('Warm female vocal')}
-                maxLength={60}
-                data-testid="request-style"
-              />
-            </label>
-            <label className="launch-field">
-              <span className="field-label">{t('Language')}</span>
-              <input
-                className="night-input launch-input"
-                value={language}
-                onChange={(event) => editField(setLanguage, event.target.value.slice(0, 30))}
-                placeholder={t('English')}
-                maxLength={30}
-                data-testid="request-language"
-              />
-            </label>
-            <label className="launch-field launch-field--full">
-              <span className="field-label">{t('Length')}</span>
-              <select
-                className="night-select launch-select"
-                value={duration}
-                onChange={(event) => editField(setDuration, event.target.value)}
-                data-testid="request-duration"
-              >
-                {DURATIONS.map((item) => (
-                  <option key={item.value} value={item.value}>{t(item.label)}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-        )}
-
         {error !== null && <p className="launch-error" role="alert" data-testid="request-error">{friendlyErrorCopy(error, t)}</p>}
 
         {presentation && result && (
@@ -344,6 +292,19 @@ export function RequestDrawer({ apiOrigin, webOrigin, session, onClose, onApiErr
             {pollNote && (
               <p className="launch-result__poll" data-testid="request-poll-note">
                 {pollNote.kind === 'retry' ? t(POLL_RETRY_COPY) : friendlyErrorCopy(pollNote.cause, t)}
+              </p>
+            )}
+            {pollExhausted && polling && (
+              <p className="launch-result__poll" data-testid="request-poll-exhausted">
+                {t(POLL_EXHAUSTED_COPY)}{' '}
+                <button
+                  type="button"
+                  className="launch-text-link"
+                  data-testid="request-poll-retry"
+                  onClick={() => { setPollNote(null); setPollExhausted(false); setPollRestart((value) => value + 1); }}
+                >
+                  {t('Try again')}
+                </button>
               </p>
             )}
             {shareableTrack && (

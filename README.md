@@ -29,7 +29,7 @@ Exact launch labels include `On Air`, `Request`, `Library`, `Songbook`, `Browse`
 | Excluded from launch | State |
 | :--- | :--- |
 | AI host 暖暖, MOSS-Live 1.1, two-way voice / 连麦 | Not enabled. `voice_call_in.enabled` and `ai_dj_live_voice.enabled` are false in the default config; there is no launch entry point. |
-| PCM stream, 48 kHz mix, ducking, WebSocket room playback | Replaced by an HTTP timeline and ordinary audio files (`m4a`). Legacy room writes return `410 LEGACY_API_DISABLED` unless `AI_RADIO_LEGACY_ROOM_API_ENABLED=true` is set for old debugging. |
+| PCM stream, 48 kHz mix, ducking, WebSocket room playback | Replaced by an HTTP timeline and ordinary audio files (`m4a`). The retired public room REST and WebSocket routes are not mounted. Launch clients use `/v1`; the authenticated internal worker bridge remains only for explicitly enabled generation. |
 | Private rooms / room switching | `private_room.enabled=false`; the launch uses one shared station. |
 | Separate generation-queue screen and wait-policy selection | Not in the launch UI. Live generation is disabled by default (`live_song_generation.enabled=false`); a `queued` request status exists for deployments that explicitly enable it. |
 | Old five-screen app / four-state Web | The mounted clients are `LaunchShell` (three tabs) and the lean Web launch app (On Air stage plus Request and Library drawers). Legacy screens remain in the tree but are unmounted. |
@@ -45,9 +45,9 @@ Exact launch labels include `On Air`, `Request`, `Library`, `Songbook`, `Browse`
 | Control plane | `service/` | `3300` | NestJS + PostgreSQL/MikroORM. Launch API under `/v1`; persisted virtual timeline; flags, guest token, requests, reports and takedown; local CDN proxy and fallback manifest. |
 | Web client | `web/` | `3320` | React 19 + TypeScript + Vite. `src/launch/`: HTMLAudioElement timeline player, Media Session, localStorage Liked/Recent, sleep timer, share landing. |
 | Flutter client | `app/` | — | iOS/Android. `just_audio` + `audio_session` + `audio_service`; Riverpod `TimelineController`; `RadioAudioHandler` for Now Playing. |
-| Media worker | `media-worker/` | `3310` | Local read-only CDN file route `/media/v1/cdn/*`, used by the control plane `/tracks/:file` proxy in local development. Legacy voice, mixer and generation endpoints are not part of launch playback. |
+| Media worker | `media-worker/` | `3310` | CDN-only by default: internal read-only `/media/v1/cdn/*` and health, used by the control plane `/tracks/:file` proxy. `LEGACY_RUNTIME_ENABLED=true` is an explicit development opt-in for the retired voice/mixer/generation stack; production rejects it. |
 
-Playback path: `bootstrap.json` -> `GET /v1/config` -> `GET /v1/station/now` -> the CDN URL from `audio_path` -> `m4a` played by `just_audio` (app) or an `HTMLAudioElement` (Web). Clients use an RTT-corrected server clock, seek once to the calculated live offset, poll `GET /v1/station/now` every 15 seconds and apply a changed `schedule_version` only at a track boundary. After retries fail they use the clock-aligned fallback manifest at `/manifests/fallback.json` (`Backup playlist`). No WebSocket room state and no PCM stream participate in launch playback.
+Playback path: `bootstrap.json` -> `GET /v1/config` -> `GET /v1/station/now` -> the CDN URL from `audio_path` -> `m4a` played by `just_audio` (app) or an `HTMLAudioElement` (Web). Clients use an RTT-corrected server clock and seek once to the calculated live offset. Flutter loads the current item plus up to two playable `upcoming_tracks` into one native queue, replaces the unplayed tail on 15-second polls when the schedule changes, and advances on native `currentIndex` events without stopping the player; Web uses the track metadata and its own next-track prefetch. After retries fail clients use the clock-aligned fallback manifest at `/manifests/fallback.json` (`Backup playlist`). No WebSocket room state and no PCM stream participate in launch playback.
 
 Client implementation split: the Flutter `TimelineController` owns the timeline state machine over a `TimelineAudioPort` (`JustAudioTimelinePort`), while `audio_session` is the single audio-focus owner and `RadioAudioHandler` mirrors state to the system media surface. Web `useTimelinePlayer` wraps one `HTMLAudioElement`, preloads the next track, and uses a real WebAudio analyser when the browser provides one. Both clients use `GET /v1/config` for `radio_playback`, `text_song_request`, `library_browse`, `report_button`, maintenance and release gates; disabled entries are hidden.
 
@@ -57,7 +57,7 @@ Client implementation split: the Flutter `TimelineController` owns the timeline 
 | :--- | :--- |
 | `GET /v1/config` | Feature flags, kill switches, maintenance, release gate, model provider and server time. ETag/TTL cached. |
 | `POST /v1/session` | Issue an anonymous guest token (Web: HttpOnly cookie; app: Bearer token). No user account exists. |
-| `GET /v1/station/now` | Current track, `server_time_ms`, `schedule_version`, `offset_sec`, `ends_at_ms`, `next_track`. |
+| `GET /v1/station/now` | Current track, `server_time_ms`, `schedule_version`, `offset_sec`, `ends_at_ms`, `next_track`, and up to two playable `upcoming_tracks` with `audio_path`, `duration_sec`, `started_at_ms`, `ends_at_ms`. |
 | `GET /v1/library?q=&limit=&offset=` | Available, non-taken-down library with semantic ranking for a query. |
 | `POST /v1/requests` | Text request (`prompt`) or direct track request (`track_id`); returns `library_match`, `queued` or `no_match`, with real queue position / ETA fields where available. |
 | `GET /v1/requests/:id` | Status of the calling guest token's request. |
@@ -101,6 +101,8 @@ Debug defaults target `127.0.0.1`: bootstrap `http://127.0.0.1:3320/bootstrap.js
 
 Local playback needs available tracks and their CDN `.m4a` files under `media-worker/data/`; that data directory is gitignored and a fresh clone does not contain the generated catalogue. The import and CDN preparation tooling is in `scripts/launch/` (`import-ace-catalog.mjs`, `prepare-cdn-audio.sh`). No MOSS or ACE inference service is needed for the default launch path.
 
+The default media-worker runtime starts no MOSS, mixer, ACE-worker or text-model sessions. Production requires non-default `INTERNAL_TOKEN` and `GUEST_TOKEN_SECRET` values of at least 32 characters and refuses to start otherwise. When deployed behind a trusted reverse proxy, set `TRUST_PROXY` to an explicit hop count or IP/CIDR list; it is untrusted by default.
+
 ## Production origins
 
 | Use | URL |
@@ -112,7 +114,7 @@ Local playback needs available tracks and their CDN `.m4a` files under `media-wo
 | Privacy / Terms | `https://radio.lodejs.org/privacy` / `https://radio.lodejs.org/terms` |
 | Support | `radio-support@lodejs.org` |
 
-These are the release defaults in `web/public/bootstrap.json`, `web/src/launch/bootstrap.ts`, `app/lib/src/core/launch/launch_bootstrap.dart` and `service/.env.example`. This repository snapshot does not prove that hosting, DNS or TLS for these URLs is deployed.
+These are the release defaults in `web/public/bootstrap.json`, the Vite build-time bootstrap injection (`web/vite.config.ts`), `app/lib/src/core/launch/launch_bootstrap.dart` and `service/.env.example`. `web/src/launch/bootstrap.ts` derives a valid same-origin builtin shape (loopback development uses the local API/CDN port); release pages receive the production origins through the build-time injection. This repository snapshot does not prove that hosting, DNS or TLS for these URLs is deployed.
 
 ## Tests and verification boundary
 
@@ -125,7 +127,7 @@ cd app && flutter analyze && flutter test
 
 `pnpm -r` covers `service` and `web`; scripts exist in the root, service and web `package.json`. `flutter test integration_test/launch_e2e_test.dart -d <device-id>` exercises the launch flow against the local stack after the `adb reverse` commands above.
 
-As of 2026-12-19, the repository snapshot passed `flutter analyze --no-pub` (clean), `flutter test --no-pub` (240 passed), web tests (21 files / 174 tests) and web typecheck; Android and iOS simulator builds succeeded. Same-day internal device records (not distributed with the repository) report Android Pixel 8 checks for system media keys, background playback and the sleep-timer path, plus an iOS simulator regression pass; these are observations for that snapshot, not a claim about other machines. Still manual-only: physical iPhone lock-screen controls, real speaker sound, wired or Bluetooth media keys, call/route interruptions, a real 15/30/60 minute expiry, and production hosting, R2, DNS and store submission. The app declares synthetic vocals and no live human hosts, and ships no microphone-recording permission or plugin.
+As of 2026-12-19, the repository snapshot passed `flutter analyze --no-pub` (clean), `flutter test --no-pub` (256 passed), web tests (21 files / 197 tests) and web typecheck, service tests (19 suites / 228 tests), and media-worker tests (100 passed / 37 subtests). Android and iOS simulator builds succeeded in the same-day snapshot. Same-day internal device records (not distributed with the repository) report Android Pixel 8 checks for system media keys, background playback and the sleep-timer path, plus an iOS simulator regression pass; these are observations for that snapshot, not a claim about other machines. Still manual-only: physical iPhone lock-screen controls, real speaker sound, wired or Bluetooth media keys, call/route interruptions, a real 15/30/60 minute expiry, and production hosting, R2, DNS and store submission. The app declares synthetic vocals and no live human hosts, and ships no microphone-recording permission or plugin.
 
 ## Documentation
 

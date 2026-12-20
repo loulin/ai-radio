@@ -43,6 +43,7 @@ interface DrawerHarnessProps {
   onReport: (target: { trackId?: string; title: string }) => void;
   onClose?: () => void;
   reportEnabled?: boolean;
+  requestEnabled?: boolean;
 }
 
 let container: HTMLDivElement;
@@ -58,12 +59,13 @@ let onReport: ReturnType<typeof vi.fn>;
 let onApiError: ReturnType<typeof vi.fn>;
 let onCloseSpy: ReturnType<typeof vi.fn>;
 
-function DrawerHarness({ onReport: report, onClose, reportEnabled = true }: DrawerHarnessProps) {
+function DrawerHarness({ onReport: report, onClose, reportEnabled = true, requestEnabled = true }: DrawerHarnessProps) {
   const localLibrary = useLocalLibrary();
   return (
     <LibraryDrawer
       apiOrigin="http://127.0.0.1:3300"
       reportEnabled={reportEnabled}
+      requestEnabled={requestEnabled}
       session={session}
       localLibrary={localLibrary}
       onClose={onClose ?? (onCloseSpy as unknown as () => void)}
@@ -268,5 +270,19 @@ describe('LibraryDrawer interactive rows', () => {
     const browseButton = container.querySelector('[data-testid="recent-empty"] button') as HTMLButtonElement;
     await act(async () => { browseButton.click(); });
     expect(container.querySelector('[data-testid="browse-panel"]')).not.toBeNull();
+  });
+
+  it('disables every row Request when text_song_request is switched off', async () => {
+    await act(async () => {
+      root?.render(<DrawerHarness onReport={onReport as unknown as (target: { trackId?: string; title: string }) => void} requestEnabled={false} />);
+    });
+    await flush(4);
+    await waitFor(() => container.querySelectorAll('[data-testid="library-item"]').length === 2);
+    for (const id of ['track-a', 'track-b']) {
+      const button = container.querySelector<HTMLButtonElement>(`[data-testid="library-request-${id}"]`) as HTMLButtonElement;
+      expect(button.disabled).toBe(true);
+      await act(async () => { button.click(); });
+    }
+    expect(postCalls).toHaveLength(0);
   });
 });

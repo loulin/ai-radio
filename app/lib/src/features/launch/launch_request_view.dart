@@ -48,7 +48,10 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
   bool _errorRetryable = false;
   bool _submitting = false;
   String? _idempotencyKey;
-  String? _submittedPrompt;
+  String? _idempotencyPrompt;
+  final Map<String, String> _candidateKeys = <String, String>{};
+  int _generation = 0;
+  String? _activePollRequestId;
   Timer? _pollTimer;
   bool _polling = false;
   int _pollAttempts = 0;
@@ -64,6 +67,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
 
   @override
   void dispose() {
+    _generation++;
     _stopPolling();
     _prompt.removeListener(_onPromptChanged);
     _prompt.dispose();
@@ -73,13 +77,13 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
   void _onPromptChanged() {
     final String text = _prompt.text.trim();
     final bool promptChanged =
-        _submittedPrompt != null && text != _submittedPrompt;
-    if (promptChanged) {
+        _idempotencyPrompt != null && text != _idempotencyPrompt;
+    if (promptChanged && _submitting == false) {
       _idempotencyKey = null;
+      _idempotencyPrompt = null;
     }
     if (mounted && (promptChanged || _error != null)) {
       setState(() {
-        if (promptChanged) _idempotencyKey = null;
         _error = null;
         _errorRetryable = false;
       });
@@ -90,48 +94,63 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
 
   bool get _canSubmit =>
       !_submitting &&
+      _candidateBusy.isEmpty &&
       _prompt.text.trim().isNotEmpty &&
       _prompt.text.trim().length <= 300;
 
   Future<void> _submit() async {
     final String text = _prompt.text.trim();
-    if (text.isEmpty || text.length > 300 || _submitting) return;
-    FocusScope.of(context).unfocus();
-    _stopPolling();
+    if (text.isEmpty ||
+        text.length > 300 ||
+        _submitting ||
+        _candidateBusy.isNotEmpty) {
+      return;
+    }
     final AppLocalizations l10n = AppLocalizations.of(context);
+    FocusScope.of(context).unfocus();
+    final int generation = _beginFlow();
+    final String key = (_idempotencyKey != null && _idempotencyPrompt == text)
+        ? _idempotencyKey!
+        : generateUuidV4();
+    _idempotencyKey = key;
+    _idempotencyPrompt = text;
     setState(() {
       _submitting = true;
       _error = null;
       _errorRetryable = false;
       _result = null;
+      _candidateError = null;
+      _candidateBusy.clear();
     });
+    _candidateKeys.clear();
     try {
       final GuestSession guest = await ref.read(guestSessionProvider.future);
+      if (!_isFlowActive(generation)) return;
       final LaunchApi api = await ref.read(launchApiProvider.future);
+      if (!_isFlowActive(generation)) return;
       String token = await guest.ensureToken();
-      _idempotencyKey ??= generateUuidV4();
+      if (!_isFlowActive(generation)) return;
       SongRequestResult result;
       try {
         result = await api.submitRequest(
           prompt: text,
-          idempotencyKey: _idempotencyKey!,
+          idempotencyKey: key,
           bearerToken: token,
         );
       } on LaunchApiException catch (error) {
-        if (error.isUnauthorized) {
-          token = await guest.refreshAfterUnauthorized();
-          result = await api.submitRequest(
-            prompt: text,
-            idempotencyKey: _idempotencyKey!,
-            bearerToken: token,
-          );
-        } else {
-          rethrow;
-        }
+        if (!error.isUnauthorized) rethrow;
+        if (!_isFlowActive(generation)) return;
+        token = await guest.refreshAfterUnauthorized();
+        if (!_isFlowActive(generation)) return;
+        result = await api.submitRequest(
+          prompt: text,
+          idempotencyKey: key,
+          bearerToken: token,
+        );
       }
-      if (!mounted) return;
-      _submittedPrompt = text;
+      if (!_isFlowActive(generation)) return;
       _idempotencyKey = null;
+      _idempotencyPrompt = null;
       setState(() {
         _submitting = false;
         _result = result;
@@ -139,10 +158,10 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
       });
       if (result.outcome == SongRequestOutcome.queued &&
           result.requestId != null) {
-        _startPolling(result.requestId!, guest, api);
+        _startPolling(result.requestId!, guest, api, generation);
       }
     } on LaunchApiException catch (error) {
-      if (!mounted) return;
+      if (!_isFlowActive(generation)) return;
       if (error.isFeatureDisabled ||
           error.isMaintenance ||
           error.statusCode == 403 ||
@@ -157,10 +176,13 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
         _submitting = false;
         _error = _requestErrorCopy(l10n, error);
         _errorRetryable = retryable;
+        if (!retryable) {
+          _idempotencyKey = null;
+          _idempotencyPrompt = null;
+        }
       });
-      if (!retryable) _idempotencyKey = null;
     } catch (_) {
-      if (!mounted) return;
+      if (!_isFlowActive(generation)) return;
       setState(() {
         _submitting = false;
         _error = l10n.t(
@@ -172,18 +194,23 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
   }
 
   Future<void> _requestSimilar(RequestTrack track) async {
-    if (_submitting || _candidateBusy.contains(track.id)) return;
-    FocusScope.of(context).unfocus();
+    if (_submitting || _candidateBusy.isNotEmpty) return;
     final AppLocalizations l10n = AppLocalizations.of(context);
+    FocusScope.of(context).unfocus();
+    final int generation = _beginFlow();
+    final String key = _candidateKeys[track.id] ?? generateUuidV4();
+    _candidateKeys[track.id] = key;
     setState(() {
       _candidateBusy.add(track.id);
       _candidateError = null;
     });
     try {
       final GuestSession guest = await ref.read(guestSessionProvider.future);
+      if (!_isFlowActive(generation)) return;
       final LaunchApi api = await ref.read(launchApiProvider.future);
+      if (!_isFlowActive(generation)) return;
       String token = await guest.ensureToken();
-      final String key = generateUuidV4();
+      if (!_isFlowActive(generation)) return;
       SongRequestResult result;
       try {
         result = await api.submitTrackRequest(
@@ -192,39 +219,50 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
           bearerToken: token,
         );
       } on LaunchApiException catch (error) {
-        if (error.isUnauthorized) {
-          token = await guest.refreshAfterUnauthorized();
-          result = await api.submitTrackRequest(
-            trackId: track.id,
-            idempotencyKey: key,
-            bearerToken: token,
-          );
-        } else {
-          rethrow;
-        }
+        if (!error.isUnauthorized) rethrow;
+        if (!_isFlowActive(generation)) return;
+        token = await guest.refreshAfterUnauthorized();
+        if (!_isFlowActive(generation)) return;
+        result = await api.submitTrackRequest(
+          trackId: track.id,
+          idempotencyKey: key,
+          bearerToken: token,
+        );
       }
-      if (!mounted) return;
-      _stopPolling();
+      if (!_isFlowActive(generation)) return;
+      _candidateKeys.clear();
+      _idempotencyKey = null;
+      _idempotencyPrompt = null;
       setState(() {
         _candidateBusy.remove(track.id);
         _result = result;
         _error = null;
         _errorRetryable = false;
         _candidateError = null;
-        _submittedPrompt = _prompt.text.trim();
       });
       if (result.outcome == SongRequestOutcome.queued &&
           result.requestId != null) {
-        _startPolling(result.requestId!, guest, api);
+        _startPolling(result.requestId!, guest, api, generation);
       }
     } on LaunchApiException catch (error) {
-      if (!mounted) return;
+      if (!_isFlowActive(generation)) return;
+      if (error.isFeatureDisabled ||
+          error.isMaintenance ||
+          error.statusCode == 403 ||
+          error.statusCode == 503) {
+        unawaited(
+          ref.read(launchFlagsControllerProvider.notifier).refreshNow(),
+        );
+      }
+      final bool retryable =
+          error.isNetwork || error.statusCode >= 500 || error.isUnauthorized;
+      if (!retryable) _candidateKeys.remove(track.id);
       setState(() {
         _candidateBusy.remove(track.id);
         _candidateError = _requestErrorCopy(l10n, error);
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!_isFlowActive(generation)) return;
       setState(() {
         _candidateBusy.remove(track.id);
         _candidateError = l10n.t(
@@ -314,13 +352,27 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     );
   }
 
-  void _startPolling(String requestId, GuestSession guest, LaunchApi api) {
+  bool _isFlowActive(int generation) => mounted && generation == _generation;
+
+  int _beginFlow() {
+    _generation++;
     _stopPolling();
+    return _generation;
+  }
+
+  void _startPolling(
+    String requestId,
+    GuestSession guest,
+    LaunchApi api,
+    int generation,
+  ) {
+    _stopPolling();
+    _activePollRequestId = requestId;
     _pollAttempts = 0;
     _pollTimer = Timer.periodic(const Duration(seconds: 9), (
       Timer timer,
     ) async {
-      if (!mounted) {
+      if (!_isFlowActive(generation) || _activePollRequestId != requestId) {
         timer.cancel();
         return;
       }
@@ -328,24 +380,34 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
       _pollAttempts++;
       if (_pollAttempts > 120) {
         timer.cancel();
+        if (_pollTimer == timer) _pollTimer = null;
+        _activePollRequestId = null;
         return;
       }
       _polling = true;
-      if (mounted) setState(() {});
+      setState(() {});
       try {
         String token = await guest.ensureToken();
+        if (!_isFlowActive(generation) || _activePollRequestId != requestId) {
+          return;
+        }
         SongRequestResult updated;
         try {
           updated = await api.fetchRequest(requestId, bearerToken: token);
         } on LaunchApiException catch (error) {
-          if (error.isUnauthorized) {
-            token = await guest.refreshAfterUnauthorized();
-            updated = await api.fetchRequest(requestId, bearerToken: token);
-          } else {
-            rethrow;
+          if (!error.isUnauthorized) rethrow;
+          if (!_isFlowActive(generation) || _activePollRequestId != requestId) {
+            return;
           }
+          token = await guest.refreshAfterUnauthorized();
+          if (!_isFlowActive(generation) || _activePollRequestId != requestId) {
+            return;
+          }
+          updated = await api.fetchRequest(requestId, bearerToken: token);
         }
-        if (!mounted) return;
+        if (!_isFlowActive(generation) || _activePollRequestId != requestId) {
+          return;
+        }
         final String status = updated.request?.status ?? '';
         setState(() => _result = updated);
         if (updated.outcome != SongRequestOutcome.queued ||
@@ -353,12 +415,16 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
             status == 'completed' ||
             status == 'failed') {
           timer.cancel();
+          if (_pollTimer == timer) _pollTimer = null;
+          _activePollRequestId = null;
         }
       } catch (_) {
         // Keep the last known status; retry on the next tick.
       } finally {
-        _polling = false;
-        if (mounted) setState(() {});
+        if (_isFlowActive(generation)) {
+          _polling = false;
+          setState(() {});
+        }
       }
     });
   }
@@ -366,6 +432,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
   void _stopPolling() {
     _pollTimer?.cancel();
     _pollTimer = null;
+    _activePollRequestId = null;
     _polling = false;
     _pollAttempts = 0;
   }
@@ -665,9 +732,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
           if (isQueued) ..._queuedDetails(palette, l10n, result),
           if (isNoMatch) ...<Widget>[
             Text(
-              l10n.t(
-                'Try a mood, a genre, or an instrument — or rephrase it.',
-              ),
+              l10n.t('Try a mood, a genre, or an instrument — or rephrase it.'),
               style: RadioTypography.bodySmall.copyWith(
                 color: palette.text.withValues(alpha: 0.82),
                 height: 1.6,
@@ -712,10 +777,12 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
             const SizedBox(height: 14),
             Semantics(
               button: true,
-              label: l10n.t(
-                'Share {title}',
-                <String, Object?>{'title': result.track!.title},
-              ),
+              onTap: _sharing
+                  ? null
+                  : () => unawaited(_shareTrack(result.track!)),
+              label: l10n.t('Share {title}', <String, Object?>{
+                'title': result.track!.title,
+              }),
               child: ExcludeSemantics(
                 child: TextButton(
                   key: LaunchKeys.requestResultShareButton,
@@ -752,6 +819,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     RequestTrack track,
   ) {
     final bool busy = _candidateBusy.contains(track.id);
+    final bool disabled = busy || _submitting || _candidateBusy.isNotEmpty;
     return Container(
       key: LaunchKeys.requestSimilarTrack(track.id),
       padding: const EdgeInsets.symmetric(vertical: 12),
@@ -794,15 +862,15 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
           const SizedBox(width: 8),
           Semantics(
             button: true,
-            enabled: !busy && !_submitting,
-            label: l10n.t(
-              'Request {title}',
-              <String, Object?>{'title': track.title},
-            ),
+            enabled: !disabled,
+            onTap: disabled ? null : () => unawaited(_requestSimilar(track)),
+            label: l10n.t('Request {title}', <String, Object?>{
+              'title': track.title,
+            }),
             child: ExcludeSemantics(
               child: TextButton(
                 key: LaunchKeys.requestSimilarButton(track.id),
-                onPressed: busy || _submitting
+                onPressed: disabled
                     ? null
                     : () => unawaited(_requestSimilar(track)),
                 style: TextButton.styleFrom(
@@ -813,7 +881,7 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
                 child: Text(
                   busy ? l10n.t('Requesting…') : l10n.t('Request'),
                   style: RadioTypography.caption.copyWith(
-                    color: palette.signalInk,
+                    color: disabled ? palette.muted : palette.signalInk,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w500,
                   ),
@@ -995,23 +1063,18 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     }
     if (position != null && position > 1) {
       return eta == null
-          ? l10n.t(
-              '#{position} in line.',
-              <String, Object?>{'position': position},
-            )
-          : l10n.t(
-              '#{position} in line · about {eta}.',
-              <String, Object?>{
-                'position': position,
-                'eta': _humanEta(l10n, eta),
-              },
-            );
+          ? l10n.t('#{position} in line.', <String, Object?>{
+              'position': position,
+            })
+          : l10n.t('#{position} in line · about {eta}.', <String, Object?>{
+              'position': position,
+              'eta': _humanEta(l10n, eta),
+            });
     }
     if (eta != null) {
-      return l10n.t(
-        'About {eta} from now.',
-        <String, Object?>{'eta': _humanEta(l10n, eta)},
-      );
+      return l10n.t('About {eta} from now.', <String, Object?>{
+        'eta': _humanEta(l10n, eta),
+      });
     }
     return l10n.t('Later in the show.');
   }
@@ -1023,15 +1086,11 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
       if (position != null)
         position == 1
             ? l10n.t('Next in line')
-            : l10n.t(
-                '#{position} in line',
-                <String, Object?>{'position': position},
-              ),
+            : l10n.t('#{position} in line', <String, Object?>{
+                'position': position,
+              }),
       if (eta != null)
-        l10n.t(
-          'about {eta}',
-          <String, Object?>{'eta': _humanEta(l10n, eta)},
-        ),
+        l10n.t('about {eta}', <String, Object?>{'eta': _humanEta(l10n, eta)}),
     ];
     return parts.isEmpty ? l10n.t('Later in the show') : parts.join(' · ');
   }
@@ -1050,10 +1109,10 @@ class _LaunchRequestViewState extends ConsumerState<LaunchRequestView> {
     final int minutes = ((seconds % 3600) / 60).round();
     return minutes == 0
         ? l10n.t('{hours} hr', <String, Object?>{'hours': hours})
-        : l10n.t(
-            '{hours} hr {minutes} min',
-            <String, Object?>{'hours': hours, 'minutes': minutes},
-          );
+        : l10n.t('{hours} hr {minutes} min', <String, Object?>{
+            'hours': hours,
+            'minutes': minutes,
+          });
   }
 
   String _requestStatusLabel(AppLocalizations l10n, SongRequestResult result) {
@@ -1120,10 +1179,8 @@ class _IdeaChip extends StatelessWidget {
     return Semantics(
       button: true,
       enabled: onTap != null,
-      label: l10n.t(
-        'Try idea: {label}',
-        <String, Object?>{'label': label},
-      ),
+      onTap: onTap,
+      label: l10n.t('Try idea: {label}', <String, Object?>{'label': label}),
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
@@ -1169,6 +1226,7 @@ class _RequestLegalLink extends StatelessWidget {
     return Semantics(
       button: true,
       label: label,
+      onTap: onTap,
       child: ExcludeSemantics(
         child: Material(
           type: MaterialType.transparency,
